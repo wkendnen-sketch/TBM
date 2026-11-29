@@ -11,7 +11,10 @@ import threading
 import zipfile
 import gc
 import tempfile
+import posixpath
+import uuid
 from copy import deepcopy, copy
+from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Tuple, Optional
 from datetime import datetime, timedelta, timezone
@@ -19,10 +22,13 @@ from difflib import SequenceMatcher
 
 import requests
 import streamlit as st
+from lxml import etree
 from PIL import Image, ImageOps, ImageEnhance, ImageFilter, ImageStat
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
-from pptx.util import Pt
+from pptx.util import Cm, Pt
+from pptx.oxml import parse_xml
+from pptx.oxml.shapes.picture import CT_Picture
 from pptx.dml.color import RGBColor
 
 try:
@@ -4182,6 +4188,236 @@ def render_capture_image_storage():
                 st.session_state["capture_gallery_page"] = page + 1
                 st.rerun()
 
+THEME_TEMPLATE_NAME = "화재예방_ 유해위험기계기구 점검2"
+THEME_IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "heic", "heif", "mpo"]
+
+
+def find_theme_template():
+    root = Path(BASE_DIR) / "templates"
+    folder = root / THEME_TEMPLATE_NAME
+    # 지정 폴더가 있으면 그 안의 양식만 사용한다. 다운로드 접미사 '(3)'도 허용한다.
+    location = folder if folder.is_dir() else root
+    candidates = [
+        p for p in location.glob("*") if p.is_file() and p.suffix.lower() == ".pptx"
+        and not p.name.startswith("~$")
+    ]
+    for path in candidates:
+        if path.stem == THEME_TEMPLATE_NAME:
+            return path
+    if location == root:
+        candidates = [p for p in candidates if re.fullmatch(
+            re.escape(THEME_TEMPLATE_NAME) + r"\s*\(\d+\)", p.stem
+        )]
+    if len(candidates) == 1:
+        return candidates[0]
+    if candidates:
+        raise ValueError(f"양식이 여러 개입니다. 사용할 파일명을 '{THEME_TEMPLATE_NAME}.pptx'로 지정해 주세요.")
+    raise FileNotFoundError(f"templates/{THEME_TEMPLATE_NAME}/ 폴더에 테마점검 PPTX 양식을 넣어 주세요.")
+
+
+def theme_photo_slots(slide, width, height, columns):
+    # 외곽 테두리와 제목은 제외하고 사용자가 그린 내부 사각형의 좌표만 읽는다.
+    shapes = slide.cSld.spTree.xpath('./p:sp[p:spPr/a:prstGeom[@prst="rect"]]')
+    slots = [s for s in shapes if s.cx is not None and s.cy is not None
+             and abs(s.cx - width) <= Cm(0.005) and abs(s.cy - height) <= Cm(0.005)
+             and not s.xpath(".//a:t/text()")]
+    if len(slots) != columns * 2:
+        raise ValueError(f"양식에서 {width.cm:.2f} × {height.cm:.2f} cm 사진 틀 "
+                         f"{columns * 2}개를 찾을 수 없습니다.")
+    slots.sort(key=lambda s: s.y)
+    return sorted(slots[:columns], key=lambda s: s.x) + sorted(slots[columns:], key=lambda s: s.x)
+
+
+def theme_photo_jpeg(upload):
+    try:
+        upload.seek(0)
+        with Image.open(upload) as source:
+            photo = ImageOps.exif_transpose(source)
+            photo.thumbnail((DAILY_IMAGE_MAX_SIZE, DAILY_IMAGE_MAX_SIZE), Image.Resampling.LANCZOS)
+            if "A" in photo.getbands() or "transparency" in photo.info:
+                rgba = photo.convert("RGBA")
+                photo = Image.new("RGB", rgba.size, "white")
+                photo.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                photo = photo.convert("RGB")
+            data = io.BytesIO()
+            photo.save(data, format="JPEG", quality=DAILY_IMAGE_QUALITY)
+            return data.getvalue(), photo.size
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"사진을 읽을 수 없습니다. 파일을 확인해 주세요. ({upload.name})") from exc
+    finally:
+        upload.seek(0)
+
+
+def theme_relationship(rels, kind, target):
+    used = {rel.get("Id") for rel in rels}
+    n = len(used) + 1
+    while f"rId{n}" in used:
+        n += 1
+    rid = f"rId{n}"
+    etree.SubElement(rels, f"{{{etree.QName(rels).namespace}}}Relationship",
+                     Id=rid, Type=f"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}",
+                     Target=target)
+    return rid
+
+
+def number_theme_page(slide, first_no, used, per_page):
+    seen = set()
+    original_numbers = {str(i) for i in range(1, per_page + 1)}
+    for shape in slide.cSld.spTree.xpath("./p:sp"):
+        runs = shape.xpath("./p:txBody/a:p/a:r/a:t")
+        original = "".join(run.text or "" for run in runs).strip()
+        if original not in original_numbers:
+            continue
+        index = int(original) - 1
+        if index in seen:
+            raise ValueError("사진대지의 NO가 중복되어 원본 양식을 확인해야 합니다.")
+        seen.add(index)
+        # 숫자만 바꾸어 원본 글꼴과 문단 서식을 보존한다.
+        runs[0].text = str(first_no + index) if index < used else ""
+        for run in runs[1:]:
+            run.text = ""
+    if len(seen) != per_page:
+        raise ValueError("사진대지의 NO 칸을 모두 찾을 수 없습니다. 원본 양식을 확인해 주세요.")
+
+
+def build_theme_ppt(template, inspection_files, action_files):
+    """원본 패키지를 복사하면서 사진대지와 그 연결 정보만 갱신한다."""
+    def xml_bytes(element):
+        return etree.tostring(element, encoding="UTF-8", xml_declaration=True, standalone=True)
+
+    if not inspection_files and not action_files:
+        raise ValueError("점검사진 또는 조치사진을 먼저 올려 주세요.")
+
+    result = io.BytesIO()
+    with zipfile.ZipFile(template) as source, zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as out:
+        presentation = parse_xml(source.read("ppt/presentation.xml"))
+        slide_ids = presentation.sldIdLst
+        if slide_ids is None or len(slide_ids) < 9:
+            raise ValueError("원본 양식에 7번과 9번 슬라이드가 모두 있어야 합니다.")
+        pres_rel_path = "ppt/_rels/presentation.xml.rels"
+        pres_rels = etree.fromstring(source.read(pres_rel_path))
+        types = etree.fromstring(source.read("[Content_Types].xml"))
+        targets = {r.get("Id"): r.get("Target") for r in pres_rels}
+        original_paths = set(source.namelist())
+        slide_numbers = [int(m[1]) for p in original_paths
+                         if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", p))]
+        next_number = max(slide_numbers) + 1
+        original_count = len(slide_ids)
+        changed = {}
+
+        # 원본 슬라이드 참조를 먼저 잡아 점검사진 증가 시에도 조치 양식을 정확히 찾는다.
+        groups = [
+            (slide_ids[6], inspection_files, Cm(7.64), Cm(6.15), 3, 1),
+            (slide_ids[8], action_files, Cm(10.91), Cm(6.29), 2, 2),
+        ]
+        for anchor, files, width, height, columns, photos_per_no in groups:
+            if not files:
+                continue
+            source_path = posixpath.normpath(posixpath.join("ppt", targets[anchor.rId])).lstrip("/")
+            source_dir, basename = posixpath.split(source_path)
+            source_rels = source.read(f"{source_dir}/_rels/{basename}.rels")
+            page_size = columns * 2
+            for start in range(0, len(files), page_size):
+                slide = parse_xml(source.read(source_path))
+                rels = etree.fromstring(source_rels)
+                path = source_path
+                if start:
+                    path = f"{source_dir}/slide{next_number}.xml"
+                    next_number += 1
+                    rid = theme_relationship(pres_rels, "slide", posixpath.relpath(path, "ppt"))
+                    new_id = slide_ids.add_sldId(rid)
+                    anchor.addnext(new_id)
+                    anchor = new_id
+                    etree.SubElement(types, f"{{{etree.QName(types).namespace}}}Override",
+                                     PartName="/" + path,
+                                     ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml")
+                    for rel in list(rels):
+                        if rel.get("Type").endswith("/notesSlide"):
+                            rels.remove(rel)
+                    for node in slide.iter():
+                        if etree.QName(node).localname == "creationId":
+                            if "val" in node.attrib:
+                                node.set("val", str(uuid.uuid4().int & 0xffffffff))
+                            elif "id" in node.attrib:
+                                node.set("id", "{" + str(uuid.uuid4()).upper() + "}")
+
+                page_files = files[start:start + page_size]
+                slots = theme_photo_slots(slide, width, height, columns)
+                number_theme_page(slide, start // photos_per_no + 1,
+                                  math.ceil(len(page_files) / photos_per_no), page_size // photos_per_no)
+                shape_id = max(int(v) for v in slide.xpath(".//p:cNvPr/@id"))
+                for i, (upload, slot) in enumerate(zip(page_files, slots), 1):
+                    jpeg, (w, h) = theme_photo_jpeg(upload)
+                    media_path = f"ppt/media/theme-{uuid.uuid4().hex}.jpeg"
+                    out.writestr(media_path, jpeg, compress_type=zipfile.ZIP_STORED)
+                    rid = theme_relationship(rels, "image", posixpath.relpath(media_path, source_dir))
+                    pic = CT_Picture.new_pic(shape_id + i, f"테마점검 사진 {start + i}", "",
+                                             rid, slot.x, slot.y, width, height)
+                    # 원본 사진을 보존하고 PowerPoint의 가운데 자르기만 적용한다.
+                    crop = pic.blipFill.get_or_add_srcRect()
+                    if w * height > h * width:
+                        crop.l = crop.r = (1 - h * width / (w * height)) / 2
+                    else:
+                        crop.t = crop.b = (1 - w * height / (h * width)) / 2
+                    slot.addprevious(pic)  # 원본 투명 틀과 테두리를 사진 위에 보존
+                changed[path] = xml_bytes(slide)
+                changed[f"{source_dir}/_rels/{posixpath.basename(path)}.rels"] = xml_bytes(rels)
+
+        added_slides = len(slide_ids) - original_count
+        if added_slides:
+            changed["ppt/presentation.xml"] = xml_bytes(presentation)
+            changed[pres_rel_path] = xml_bytes(pres_rels)
+        has_jpeg = any(t.get("Extension", "").lower() == "jpeg" for t in types)
+        if not has_jpeg:
+            etree.SubElement(types, f"{{{etree.QName(types).namespace}}}Default",
+                             Extension="jpeg", ContentType="image/jpeg")
+        if added_slides or not has_jpeg:
+            changed["[Content_Types].xml"] = xml_bytes(types)
+        for entry in source.infolist():
+            if entry.filename not in changed:
+                out.writestr(entry, source.read(entry))
+        for path, data in changed.items():
+            out.writestr(path, data)
+    result.seek(0)
+    return result
+
+
+def render_theme_inspection():
+    st.markdown("---")
+    st.markdown("### 테마점검")
+    result_key = "theme_inspection_result"
+
+    def clear_result():
+        st.session_state.pop(result_key, None)
+
+    inspection = st.file_uploader(
+        "1. 점검사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
+        key="theme_inspection_files", on_change=clear_result,
+        help="7번 슬라이드 양식에 한 페이지당 6장씩 업로드 순서대로 배치합니다.",
+    )
+    action = st.file_uploader(
+        "2. 조치사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
+        key="theme_action_files", on_change=clear_result,
+    )
+    st.caption("조치사진은 부적합(조치 전) → 조치 후 순서로 올려 주세요. 두 장이 같은 NO에 배치됩니다.")
+    if st.button("테마점검 PPT 생성", key="theme_inspection_build", disabled=not (inspection or action)):
+        clear_result()
+        try:
+            with st.spinner("테마점검 사진대지 생성 중..."):
+                deck = build_theme_ppt(find_theme_template(), inspection or [], action or [])
+                st.session_state[result_key] = deck.getvalue()
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile, etree.XMLSyntaxError) as exc:
+            st.error(str(exc))
+    if result_key in st.session_state:
+        st.download_button(
+            "테마점검 PPT 다운로드", st.session_state[result_key], file_name="테마점검_사진대지.pptx",
+            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            key="theme_inspection_download", use_container_width=True,
+            help="원본 양식의 점검내용과 조치내용 문구는 다운로드 후 실제 현장 내용에 맞게 수정하세요.",
+        )
+
+
 def main():
     st.set_page_config(page_title="TBM PPT Maker", layout="wide")
     hide_streamlit_ui()
@@ -4206,8 +4442,8 @@ def main():
 
     render_heat_index_log()
 
-    # 전체 앱의 마지막 섹션: 캡처 이미지 임시보관함
     render_capture_image_storage()
+    render_theme_inspection()
 
 
 if __name__ == "__main__":
