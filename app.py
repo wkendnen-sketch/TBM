@@ -4281,7 +4281,7 @@ def number_theme_page(slide, first_no, used, per_page):
         raise ValueError("사진대지의 NO 칸을 모두 찾을 수 없습니다. 원본 양식을 확인해 주세요.")
 
 
-def build_theme_ppt(template, inspection_files, action_files):
+def build_theme_ppt(template, inspection_files, action_files, *, after_only=False):
     """원본 패키지를 복사하면서 사진대지와 그 연결 정보만 갱신한다."""
     def xml_bytes(element):
         return etree.tostring(element, encoding="UTF-8", xml_declaration=True, standalone=True)
@@ -4308,16 +4308,17 @@ def build_theme_ppt(template, inspection_files, action_files):
 
         # 원본 슬라이드 참조를 먼저 잡아 점검사진 증가 시에도 조치 양식을 정확히 찾는다.
         groups = [
-            (slide_ids[6], inspection_files, Cm(7.64), Cm(6.15), 3, 1),
-            (slide_ids[8], action_files, Cm(10.91), Cm(6.29), 2, 2),
+            (slide_ids[6], inspection_files, Cm(7.64), Cm(6.15), 3, range(6), 1),
+            (slide_ids[8], action_files, Cm(10.91), Cm(6.29), 2,
+             (1, 3) if after_only else range(4), 1 if after_only else 2),
         ]
-        for anchor, files, width, height, columns, photos_per_no in groups:
+        for anchor, files, width, height, columns, slot_indices, photos_per_no in groups:
             if not files:
                 continue
             source_path = posixpath.normpath(posixpath.join("ppt", targets[anchor.rId])).lstrip("/")
             source_dir, basename = posixpath.split(source_path)
             source_rels = source.read(f"{source_dir}/_rels/{basename}.rels")
-            page_size = columns * 2
+            page_size = len(slot_indices)
             for start in range(0, len(files), page_size):
                 slide = parse_xml(source.read(source_path))
                 rels = etree.fromstring(source_rels)
@@ -4343,7 +4344,8 @@ def build_theme_ppt(template, inspection_files, action_files):
                                 node.set("id", "{" + str(uuid.uuid4()).upper() + "}")
 
                 page_files = files[start:start + page_size]
-                slots = theme_photo_slots(slide, width, height, columns)
+                all_slots = theme_photo_slots(slide, width, height, columns)
+                slots = [all_slots[index] for index in slot_indices]
                 number_theme_page(slide, start // photos_per_no + 1,
                                   math.ceil(len(page_files) / photos_per_no), page_size // photos_per_no)
                 shape_id = max(int(v) for v in slide.xpath(".//p:cNvPr/@id"))
@@ -4386,6 +4388,7 @@ def build_theme_ppt(template, inspection_files, action_files):
 def render_theme_inspection():
     st.markdown("---")
     st.markdown("### 테마점검")
+    st.caption("점검사진 또는 조치 후 사진 중 한 종류만 올려도 PPT를 생성할 수 있습니다.")
     result_key = "theme_inspection_result"
 
     def clear_result():
@@ -4397,15 +4400,20 @@ def render_theme_inspection():
         help="7번 슬라이드 양식에 한 페이지당 6장씩 업로드 순서대로 배치합니다.",
     )
     action = st.file_uploader(
-        "2. 조치사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
+        "2. 조치 후 사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
         key="theme_action_files", on_change=clear_result,
+        help="기본으로 9번 슬라이드 양식 오른쪽의 ‘조치 결과’ 칸에 한 장씩 배치합니다.",
     )
-    st.caption("조치사진은 부적합(조치 전) → 조치 후 순서로 올려 주세요. 두 장이 같은 NO에 배치됩니다.")
+    paired = False
+    if action:
+        paired = st.checkbox("조치 전·후 사진을 한 쌍으로 배치", key="theme_action_pairs",
+                             on_change=clear_result,
+                             help="조치 전, 조치 후 순서로 올리면 같은 NO의 왼쪽과 오른쪽에 배치합니다.")
     if st.button("테마점검 PPT 생성", key="theme_inspection_build", disabled=not (inspection or action)):
         clear_result()
         try:
             with st.spinner("테마점검 사진대지 생성 중..."):
-                deck = build_theme_ppt(find_theme_template(), inspection or [], action or [])
+                deck = build_theme_ppt(find_theme_template(), inspection or [], action or [], after_only=not paired)
                 st.session_state[result_key] = deck.getvalue()
         except (OSError, ValueError, KeyError, zipfile.BadZipFile, etree.XMLSyntaxError) as exc:
             st.error(str(exc))
