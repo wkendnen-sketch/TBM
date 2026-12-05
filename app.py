@@ -65,8 +65,6 @@ TBM_IMAGE_MAX_SIZE = 1200
 TBM_IMAGE_QUALITY = 82
 DAILY_IMAGE_MAX_SIZE = 1400
 DAILY_IMAGE_QUALITY = 84
-MAX_TBM_FILES_SOFT_WARN = 35
-MAX_DAILY_FILES_SOFT_WARN = 35
 TRANSLATION_BATCH_SIZE = 15
 
 PHOTO_BOX_TEXT = "PHOTO_BOX"
@@ -167,6 +165,13 @@ def hide_streamlit_ui():
         div[data-testid="stFileUploader"] {
             margin-top: -0.2rem !important;
             margin-bottom: 0.35rem !important;
+        }
+
+        [data-testid="stFileUploaderDropzoneInstructions"],
+        [data-testid="stFileUploaderFileData"] small,
+        [data-testid="stFileUploaderFileSize"],
+        [data-testid="InputInstructions"] {
+            display: none !important;
         }
 
         div[data-testid="stVerticalBlock"] {
@@ -426,27 +431,22 @@ def render_bad_photo_storage():
     for name in sorted(os.listdir(BAD_PHOTO_DIR), reverse=True):
         path = os.path.join(BAD_PHOTO_DIR, name)
         if os.path.isfile(path):
-            files.append((name, path, os.path.getsize(path)))
+            files.append((name, path))
 
     col_title, col_zip, col_delete = st.columns([5.2, 0.9, 0.9])
 
     with col_title:
-        used = get_bad_photo_size()
         st.markdown(
-            f"""
+            """
             <div style="
                 display:flex;
                 align-items:center;
-                gap:12px;
                 margin:0;
                 padding:0;
                 line-height:1.1;
                 min-height:34px;
             ">
                 <span style="font-size:48px; font-weight:800; color:#006400;">부적합사진</span>
-                <span style="font-size:13px; color:#666;">
-                    용량 {format_size(used)} / {BAD_PHOTO_LIMIT_MB}MB
-                </span>
             </div>
             """,
             unsafe_allow_html=True
@@ -479,7 +479,6 @@ def render_bad_photo_storage():
         accept_multiple_files=True,
         type=None,  # 확장자 제한 없음: 사진, 영상, MP3, 압축파일, 문서 등 업로드 가능
         key="daily_bad_photo_upload_uploader",
-        help="확장자 제한 없음: 사진, 영상, MP3, 압축파일, 문서 등 거의 모든 파일 업로드 가능"
     )
 
     if upload_files:
@@ -504,7 +503,7 @@ def render_bad_photo_storage():
 
     if files:
         with st.expander(f"파일 목록 보기 ({len(files)}개)", expanded=False):
-            for idx, (name, path, size) in enumerate(files, start=1):
+            for idx, (name, path) in enumerate(files, start=1):
                 col1, col2, col3 = st.columns([1, 3, 0.5])
 
                 thumb = make_thumbnail_bytes(path)
@@ -518,7 +517,6 @@ def render_bad_photo_storage():
 
                 with col2:
                     st.caption(name)
-                    st.caption(format_size(size))
 
                     with open(path, "rb") as f:
                         st.download_button(
@@ -535,8 +533,6 @@ def render_bad_photo_storage():
                             st.rerun()
                         else:
                             st.error("삭제 실패")
-    else:
-        st.info("부적합사진 파일 없음.")
 
 
 def get_image_orientation(path: str) -> str:
@@ -1684,12 +1680,6 @@ def render_tbm_input_area():
     if not files:
         return
 
-    if len(files) > MAX_TBM_FILES_SOFT_WARN:
-        st.warning(
-            f"사진이 {len(files)}장입니다. "
-            "고용량 사진은 생성 시 자동 축소하며 처리 시간이 길어질 수 있습니다."
-        )
-
     # 업로드/문구 수정 때마다 임시 JPG를 만들지 않는다.
     # Streamlit은 입력값 변경 시 스크립트를 재실행하므로, 변환은 생성 버튼을 누른 뒤에만 수행한다.
     ko_inputs = []
@@ -1707,7 +1697,6 @@ def render_tbm_input_area():
                 ko_input = st.text_input(
                     "한국어 문구",
                     value="",
-                    placeholder="예: 지정된 이동통로 통행",
                     key=f"main_tbm_ko_{idx}"
                 )
             ko_inputs.append(ko_input)
@@ -1817,12 +1806,6 @@ def render_daily_safety_meeting():
     bad_text_values = []
 
     if bad_files:
-        if len(bad_files) > MAX_DAILY_FILES_SOFT_WARN:
-            st.warning(
-                f"부적합사진이 {len(bad_files)}장입니다. "
-                "생성 버튼을 누른 뒤 자동 축소 처리합니다."
-            )
-
         st.markdown("#### 부적합사진")
 
         for idx, f in enumerate(bad_files):
@@ -1841,7 +1824,6 @@ def render_daily_safety_meeting():
                     text_value = st.text_input(
                         "문구 입력",
                         value="",
-                        placeholder="예: 자재 반입 확인",
                         key=f"daily_bad_text_{idx}"
                     )
                     st.caption(f.name)
@@ -1856,12 +1838,6 @@ def render_daily_safety_meeting():
     )
 
     if material_files:
-        if len(material_files) > MAX_DAILY_FILES_SOFT_WARN:
-            st.warning(
-                f"자재입고 사진이 {len(material_files)}장입니다. "
-                "업체명·순서 판독은 생성 버튼을 누른 뒤 실행합니다."
-            )
-
         st.markdown("#### 자재입고")
 
         # 여기서는 OCR을 하지 않는다. 파일명/간단 미리보기만 보여준다.
@@ -1874,7 +1850,6 @@ def render_daily_safety_meeting():
                     st.caption("사진")
             with c2:
                 st.caption(f"{idx + 1}. {f.name}")
-                st.caption("자재입고로 반영 · 업체명·순서는 PPT 생성 시 자동 판독")
 
     hold_files = st.file_uploader(
         "홀드포인트 자료 (25대 고위험작업)",
@@ -1883,8 +1858,6 @@ def render_daily_safety_meeting():
         key="daily_hold_uploader"
     )
     if hold_files:
-        if len(hold_files) > MAX_DAILY_FILES_SOFT_WARN:
-            st.warning(f"홀드포인트 자료가 {len(hold_files)}장입니다. 생성 시 자동 축소 처리합니다.")
         st.markdown("#### 홀드포인트")
         for idx, f in enumerate(hold_files):
             c1, c2 = st.columns([1, 4])
@@ -1895,9 +1868,6 @@ def render_daily_safety_meeting():
                     st.caption("사진")
             with c2:
                 st.caption(f"{idx + 1}. {f.name}")
-                st.caption("홀드포인트로 반영 · 이미지 전체를 원본 비율로 삽입")
-
-    st.caption("부적합사진·자재입고·홀드포인트는 각각 선택 업로드입니다. 한 종류만 올려도 PPT를 생성할 수 있습니다.")
 
     # 업로더 바로 다음에 버튼을 즉시 렌더링한다.
     st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
@@ -2111,11 +2081,11 @@ def render_shared_notice_board():
     current_text = load_shared_notice()
 
     notice_text = st.text_area(
-        "",
+        "공지사항 / 메모",
         value=current_text,
         height=260,
         key="shared_notice_text_area",
-        placeholder="공지사항/메모/안전사항 등."
+        label_visibility="collapsed",
     )
 
     col_save, col_delete, col_space = st.columns([0.8, 0.8, 5.4])
@@ -2139,8 +2109,6 @@ def render_shared_notice_board():
     saved_at = load_shared_notice_saved_at()
     if saved_at:
         st.caption(f"최종 저장: {saved_at}")
-    else:
-        st.caption("최종 저장: 없음")
 
 
 # ============================================================
@@ -3414,12 +3382,7 @@ def render_heat_completed_file_list():
     st.markdown("##### 시간대별 완료 파일")
 
     if not batches:
-        st.caption("아직 시간대별 완료 파일이 없습니다.")
         return
-
-    st.caption(
-        f"완료 파일 {len(batches)}개 · 완료 파일을 삭제하면 해당 사진으로 다시 생성할 수 있습니다."
-    )
 
     for idx, batch in enumerate(batches):
         created_at = batch.get("created_at", "")
@@ -3800,7 +3763,7 @@ def render_heat_index_log():
                     wb_preview = openpyxl.load_workbook(HEAT_LOG_FILE)
                     if entry["sheet"] in wb_preview.sheetnames:
                         st.caption(
-                            f"오늘 이 장소 측정현황(4회 기준): "
+                            f"오늘 이 장소 측정현황: "
                             f"{get_slot_coverage_text(wb_preview[entry['sheet']])}"
                         )
 
@@ -3848,7 +3811,7 @@ def render_heat_index_log():
                             fixed["측정자"] = format_measurer(fixed["측정자"])
                             entry["values"].update(fixed)
                             entry["gap_note"] = updated_note
-                            st.success("수정 반영되었습니다. 빈 측정값은 평균치로 자동 보완됩니다.")
+                            st.success("수정 반영되었습니다.")
                         except Exception as e:
                             st.error(f"수정 실패: {e}")
 
@@ -3867,8 +3830,6 @@ def render_heat_index_log():
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="heat_log_download_btn"
         )
-    else:
-        st.info("아직 저장된 측정 기록이 없습니다.")
 
     render_heat_completed_file_list()
 
@@ -4124,7 +4085,6 @@ def render_capture_image_storage():
     files = list_capture_images()
     st.markdown(f"**보관함 ({len(files)})**")
     if not files:
-        st.caption(" ")
         return
 
     c_zip, c_refresh = st.columns([1, 1])
@@ -4153,7 +4113,7 @@ def render_capture_image_storage():
         for i, col in enumerate(cols):
             if offset + i >= len(current):
                 break
-            name, path, size, modified = current[offset + i]
+            name, path, _, modified = current[offset + i]
             saved_at = datetime.fromtimestamp(modified, tz=kst).strftime("%m/%d %H:%M:%S")
             with col:
                 thumb = make_thumbnail_bytes(path, max_size=220)
@@ -4161,7 +4121,7 @@ def render_capture_image_storage():
                     st.image(thumb, width=220)
                 else:
                     st.caption("미리보기 불가")
-                st.caption(f"{saved_at} · {format_size(size)}")
+                st.caption(saved_at)
                 try:
                     with open(path, "rb") as f:
                         st.download_button(
@@ -4386,7 +4346,6 @@ def build_theme_ppt(template, inspection_files, action_files):
 def render_theme_inspection():
     st.markdown("---")
     st.markdown("### 테마점검")
-    st.caption("점검사진 또는 조치 후 사진 중 한 종류만 올려도 PPT를 생성할 수 있습니다.")
     result_key = "theme_inspection_result"
 
     def clear_result():
@@ -4395,12 +4354,10 @@ def render_theme_inspection():
     inspection = st.file_uploader(
         "1. 점검사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
         key="theme_inspection_files", on_change=clear_result,
-        help="7번 슬라이드 양식에 한 페이지당 6장씩 업로드 순서대로 배치합니다.",
     )
     action = st.file_uploader(
         "2. 조치 후 사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
         key="theme_action_files", on_change=clear_result,
-        help="업로드한 순서대로 1번 왼쪽·오른쪽, 2번 왼쪽·오른쪽을 채웁니다. 한 페이지에 4장씩 들어갑니다.",
     )
     if st.button("테마점검 PPT 생성", key="theme_inspection_build", disabled=not (inspection or action)):
         clear_result()
@@ -4415,7 +4372,6 @@ def render_theme_inspection():
             "테마점검 PPT 다운로드", st.session_state[result_key], file_name="테마점검_사진대지.pptx",
             mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             key="theme_inspection_download", use_container_width=True,
-            help="원본 양식의 점검내용과 조치내용 문구는 다운로드 후 실제 현장 내용에 맞게 수정하세요.",
         )
 
 
