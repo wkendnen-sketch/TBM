@@ -4402,6 +4402,9 @@ def main():
     render_capture_image_storage()
     render_theme_inspection()
 
+    from contractor_ppt.section import render as render_contractor_merge
+    render_contractor_merge()
+
 
 if __name__ == "__main__":
     main()

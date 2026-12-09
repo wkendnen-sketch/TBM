@@ -1,7 +1,9 @@
-streamlit
+streamlit>=1.42,<2
 requests
-Pillow
-python-pptx
+Pillow>=10.4,<13
+python-pptx>=1.0.2,<2
 pillow-heif
-openpyxl
+openpyxl>=3.1.5,<4
 playwright>=1.49,<2
+lxml>=5.3,<7
+PyMuPDF>=1.24.10,<2

@@ -1,2 +1,5 @@
 chromium
 fonts-noto-cjk
+libreoffice-impress
+libreoffice-calc
+tzdata
