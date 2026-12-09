@@ -535,88 +535,32 @@ def render_bad_photo_storage():
                             st.error("삭제 실패")
 
 
-def get_image_orientation(path: str) -> str:
-    """EXIF 방향 보정 후 실제 이미지 방향을 반환."""
+def photo_frame_jpeg(source, width, height, max_size, quality):
+    """원본 전체를 가운데 놓은, PPT 사진칸과 동일한 비율의 JPEG를 만든다."""
+    if width <= 0 or height <= 0:
+        raise ValueError("사진칸의 크기를 확인해 주세요.")
     try:
-        img = Image.open(path)
-        try:
-            img.seek(0)
-        except Exception:
-            pass
-        try:
-            img = ImageOps.exif_transpose(img)
-        except Exception:
-            pass
-        w, h = img.size
-        if w > h:
-            return "landscape"
-        if h > w:
-            return "portrait"
-        return "square"
-    except Exception:
-        return "unknown"
-
-
-def convert_to_jpg(
-    input_path: str,
-    max_size: int = TBM_IMAGE_MAX_SIZE,
-    quality: int = TBM_IMAGE_QUALITY
-) -> str:
-    """
-    PPT 삽입용 JPG 변환.
-    - EXIF Orientation을 실제 픽셀 방향으로 반영한다.
-    - 가로/세로 방향을 임의 변경하지 않는다.
-    - 긴 변 기준으로 축소해 대량 사진/고용량 사진 생성 실패를 줄인다.
-    """
-    try:
-        img = Image.open(input_path)
-
-        try:
-            img.seek(0)
-        except Exception:
-            pass
-
-        original_orientation = get_image_orientation(input_path)
-
-        try:
-            img = ImageOps.exif_transpose(img)
-        except Exception:
-            pass
-
-        if img.mode not in ("RGB", "L"):
-            # 투명 PNG/WEBP는 흰 배경으로 합성해서 PPT 호환성 확보
-            if "A" in img.getbands():
-                bg = Image.new("RGB", img.size, (255, 255, 255))
-                bg.paste(img, mask=img.getchannel("A"))
-                img = bg
+        with Image.open(source) as original:
+            photo = ImageOps.exif_transpose(original)
+            photo.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+            w, h = photo.size
+            # 사진은 더 줄이거나 늘이지 않고, 부족한 방향에만 흰 여백을 더한다.
+            frame_w = max(w, round(h * width / height))
+            frame_h = max(h, round(w * height / width))
+            canvas = Image.new("RGB", (frame_w, frame_h), "white")
+            offset = ((frame_w - w) // 2, (frame_h - h) // 2)
+            if "A" in photo.getbands() or "transparency" in photo.info:
+                rgba = photo.convert("RGBA")
+                canvas.paste(rgba, offset, rgba.getchannel("A"))
             else:
-                img = img.convert("RGB")
-        elif img.mode == "L":
-            img = img.convert("RGB")
-
-        width, height = img.size
-        longest = max(width, height)
-
-        if longest > max_size:
-            ratio = max_size / longest
-            new_width = max(1, int(width * ratio))
-            new_height = max(1, int(height * ratio))
-            img = img.resize((new_width, new_height), Image.LANCZOS)
-
-        converted_orientation = "landscape" if img.width > img.height else "portrait" if img.height > img.width else "square"
-        if original_orientation in ("landscape", "portrait") and converted_orientation != original_orientation:
-            raise ValueError("이미지 변환 중 가로/세로 방향이 변경되었습니다.")
-
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        output_path = tmp.name
-        tmp.close()
-
-        img.save(output_path, format="JPEG", quality=quality, optimize=True, progressive=True)
-        img.close()
-        return output_path
-
-    except Exception as e:
-        raise ValueError(f"이미지 변환 실패: {e}")
+                canvas.paste(photo.convert("RGB"), offset)
+            output = io.BytesIO()
+            canvas.save(output, format="JPEG", quality=quality, optimize=True)
+            output.seek(0)
+            return output
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        name = getattr(source, "name", None) or os.path.basename(str(source))
+        raise ValueError(f"사진을 읽을 수 없습니다. 파일을 확인해 주세요. ({name})") from exc
 
 
 def get_korean_date_text():
@@ -1188,91 +1132,11 @@ def set_target_text(
         run.font.color.rgb = font_color
 
 
-def add_picture_to_shape(slide, image_path, target_shape, preserve_full_image: bool = False):
-    """
-    PHOTO_BOX에 사진을 넣을 때 회전/왜곡 금지.
-    - 사진 비율 유지
-    - 기본: 박스를 꽉 채움(cover crop)
-    - preserve_full_image=True: 원본 비율로 박스 안에 가운데 배치, 자르지 않음
-    - crop만 적용하고 rotation은 항상 0
-    """
-    try:
-        img = Image.open(image_path)
-        try:
-            img = ImageOps.exif_transpose(img)
-        except Exception:
-            pass
-        img_w, img_h = img.size
-        img.close()
-    except Exception:
-        if preserve_full_image:
-            raise ValueError("이미지를 읽지 못해 원본 비율로 삽입할 수 없습니다.")
-        slide.shapes.add_picture(
-            image_path,
-            target_shape.left,
-            target_shape.top,
-            width=target_shape.width,
-            height=target_shape.height
-        )
-        return
-
-    if img_w <= 0 or img_h <= 0:
-        return
-
-    box_w = float(target_shape.width)
-    box_h = float(target_shape.height)
-    img_ratio = img_w / img_h
-    box_ratio = box_w / box_h
-
-    if preserve_full_image:
-        scale = min(box_w / img_w, box_h / img_h)
-        picture_w = max(1, min(target_shape.width, int(round(img_w * scale))))
-        picture_h = max(1, min(target_shape.height, int(round(img_h * scale))))
-        pic = slide.shapes.add_picture(
-            image_path,
-            target_shape.left + (target_shape.width - picture_w) // 2,
-            target_shape.top + (target_shape.height - picture_h) // 2,
-            width=picture_w,
-            height=picture_h,
-        )
-        pic.rotation = 0
-        pic.crop_left = pic.crop_right = pic.crop_top = pic.crop_bottom = 0
-        # 여백에 플레이스홀더 문구가 보이지 않도록 비운다.
-        if getattr(target_shape, "has_text_frame", False):
-            target_shape.text_frame.clear()
-        return pic
-
-    pic = slide.shapes.add_picture(
-        image_path,
-        target_shape.left,
-        target_shape.top,
-        width=target_shape.width,
-        height=target_shape.height
-    )
-
-    try:
-        pic.rotation = 0
-    except Exception:
-        pass
-
-    # python-pptx crop 값은 0~1 비율. 가로/세로를 바꾸지 않고 초과분만 잘라낸다.
-    try:
-        if img_ratio > box_ratio:
-            crop = max(0.0, min(0.49, (1 - (box_ratio / img_ratio)) / 2))
-            pic.crop_left = crop
-            pic.crop_right = crop
-            pic.crop_top = 0
-            pic.crop_bottom = 0
-        elif img_ratio < box_ratio:
-            crop = max(0.0, min(0.49, (1 - (img_ratio / box_ratio)) / 2))
-            pic.crop_top = crop
-            pic.crop_bottom = crop
-            pic.crop_left = 0
-            pic.crop_right = 0
-    except Exception:
-        pass
-
-    return pic
+def add_picture_to_shape(slide, image_path, target_shape, *, max_size=DAILY_IMAGE_MAX_SIZE,
+                         quality=DAILY_IMAGE_QUALITY):
+    width, height = target_shape.width, target_shape.height
+    photo = photo_frame_jpeg(image_path, width, height, max_size, quality)
+    return slide.shapes.add_picture(photo, target_shape.left, target_shape.top, width, height)
 
 
 def duplicate_slide(prs, source_slide):
@@ -1285,25 +1149,14 @@ def duplicate_slide(prs, source_slide):
 
     for shape in source_slide.shapes:
         new_el = deepcopy(shape.element)
-        new_slide.shapes._spTree.insert_element_before(
-            new_el,
-            "p:extLst"
-        )
-
-    # 이미지/차트 등 외부 관계 복사. notesSlide는 복사하지 않음.
-    try:
-        for rel in source_slide.part.rels.values():
-            if "notesSlide" in rel.reltype:
-                continue
-            try:
-                new_slide.part.rels.add_relationship(rel.reltype, rel._target, rel.rId)
-            except Exception:
-                try:
-                    new_slide.part.rels.add_relationship(rel.reltype, rel.target_part, rel.rId)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+        # 복제된 도형의 이미지/링크 ID를 새 슬라이드의 실제 관계 ID로 바꾼다.
+        for element in new_el.iter():
+            for attr, rid in list(element.attrib.items()):
+                if etree.QName(attr).namespace == "http://schemas.openxmlformats.org/officeDocument/2006/relationships":
+                    rel = source_slide.part.rels[rid]
+                    target = rel.target_ref if rel.is_external else rel.target_part
+                    element.set(attr, new_slide.part.relate_to(target, rel.reltype, rel.is_external))
+        new_slide.shapes._spTree.insert_element_before(new_el, "p:extLst")
 
     return new_slide
 
@@ -1361,7 +1214,7 @@ def clone_and_fill_material_slides(prs, template_slide, material_items: List[Mat
     for item in material_items:
         new_slide = duplicate_slide(prs, template_slide)
         insert_image_to_placeholder(
-            new_slide, TIME_BOX_TEXT, item.image_path, preserve_full_image=True
+            new_slide, TIME_BOX_TEXT, item.image_path
         )
         created_ids.append(new_slide.slide_id)
     return created_ids
@@ -1422,7 +1275,8 @@ def fill_slide_by_placeholders(slide, item: SlideData, strict: bool = True):
             raise ValueError("PHOTO_BOX는 텍스트 상자/도형이어야 합니다.")
         return
 
-    add_picture_to_shape(slide, item.image_path, photo_obj)
+    add_picture_to_shape(slide, item.image_path, photo_obj,
+                         max_size=TBM_IMAGE_MAX_SIZE, quality=TBM_IMAGE_QUALITY)
 
     set_target_text(ko_target, item.ko, BASE_FONT_SIZE_PT)
     set_target_text(zh_target, item.zh, BASE_FONT_SIZE_PT)
@@ -1454,9 +1308,7 @@ def fill_daily_slide(slide, item: DailySlideData, strict: bool = False):
         raise ValueError("TEXT_BOX_1 플레이스홀더를 찾지 못했습니다.")
 
 
-def insert_image_to_placeholder(
-    slide, placeholder_text: str, image_path: str, preserve_full_image: bool = False
-):
+def insert_image_to_placeholder(slide, placeholder_text: str, image_path: str):
     target = find_text_target(slide, placeholder_text)
 
     if target is None:
@@ -1467,7 +1319,7 @@ def insert_image_to_placeholder(
     if kind != "shape":
         return
 
-    add_picture_to_shape(slide, image_path, obj, preserve_full_image=preserve_full_image)
+    add_picture_to_shape(slide, image_path, obj)
 
 
 
@@ -1506,15 +1358,13 @@ def build_ppt(slide_data_list: List[SlideData]) -> io.BytesIO:
     # 국기 이미지 깨짐 방지: 템플릿에 이미 들어있는 슬라이드를 먼저 사용한다.
     # 템플릿 수를 초과한 사진만 relationship 복사 방식으로 추가 복제한다.
     filled_ids = []
-    template_slide_count = len(prs.slides)
-    base_slide = prs.slides[0]
+    template_slides = list(prs.slides)
+    # 사진과 번역문을 채우기 전에 빈 양식을 복제한다.
+    targets = template_slides[:len(slide_data_list)]
+    for _ in range(len(slide_data_list) - len(targets)):
+        targets.append(duplicate_slide(prs, template_slides[0]))
 
-    for i, item in enumerate(slide_data_list):
-        if i < template_slide_count:
-            target_slide = prs.slides[i]
-        else:
-            target_slide = duplicate_slide(prs, base_slide)
-
+    for i, (target_slide, item) in enumerate(zip(targets, slide_data_list)):
         fill_slide_by_placeholders(target_slide, item, strict=True)
         filled_ids.append(target_slide.slide_id)
 
@@ -1602,7 +1452,7 @@ def build_daily_ppt(
         for item in hold_items:
             new_slide = duplicate_slide(prs, hold_template_slide)
             insert_image_to_placeholder(
-                new_slide, hold_photo_text, item.image_path, preserve_full_image=True
+                new_slide, hold_photo_text, item.image_path
             )
             # 공용 자재입고 틀을 사용하더라도 홀드포인트 제목으로 표시한다.
             for shape in iter_all_shapes(new_slide.shapes):
@@ -1724,16 +1574,9 @@ def render_tbm_input_area():
                     original_path = tmp.name
                     temp_paths.append(original_path)
 
-                jpg_path = convert_to_jpg(
-                    original_path,
-                    max_size=TBM_IMAGE_MAX_SIZE,
-                    quality=TBM_IMAGE_QUALITY
-                )
-                temp_paths.append(jpg_path)
-
                 slide_inputs.append(
                     SlideData(
-                        image_path=jpg_path,
+                        image_path=original_path,
                         ko=ko_input
                     )
                 )
@@ -1899,17 +1742,10 @@ def render_daily_safety_meeting():
                             original_path = tmp.name
                             temp_paths.append(original_path)
 
-                        jpg_path = convert_to_jpg(
-                            original_path,
-                            max_size=DAILY_IMAGE_MAX_SIZE,
-                            quality=DAILY_IMAGE_QUALITY
-                        )
-                        temp_paths.append(jpg_path)
-
                         text_value = bad_text_values[idx] if idx < len(bad_text_values) else ""
                         bad_items.append(
                             DailySlideData(
-                                image_path=jpg_path,
+                                image_path=original_path,
                                 text=text_value
                             )
                         )
@@ -1966,15 +1802,9 @@ def render_daily_safety_meeting():
                         tmp.write(f.getbuffer())
                         original_path = tmp.name
                         temp_paths.append(original_path)
-                    jpg_path = convert_to_jpg(
-                        original_path,
-                        max_size=DAILY_IMAGE_MAX_SIZE,
-                        quality=DAILY_IMAGE_QUALITY
-                    )
-                    temp_paths.append(jpg_path)
                     target_items.append(
                         MaterialWorkItem(
-                            image_path=jpg_path,
+                            image_path=original_path,
                             upload_index=idx,
                             work_type=work_type,
                             company=cls["company"],
@@ -4188,27 +4018,6 @@ def theme_photo_slots(slide, width, height, columns):
     return sorted(slots[:columns], key=lambda s: s.x) + sorted(slots[columns:], key=lambda s: s.x)
 
 
-def theme_photo_jpeg(upload):
-    try:
-        upload.seek(0)
-        with Image.open(upload) as source:
-            photo = ImageOps.exif_transpose(source)
-            photo.thumbnail((DAILY_IMAGE_MAX_SIZE, DAILY_IMAGE_MAX_SIZE), Image.Resampling.LANCZOS)
-            if "A" in photo.getbands() or "transparency" in photo.info:
-                rgba = photo.convert("RGBA")
-                photo = Image.new("RGB", rgba.size, "white")
-                photo.paste(rgba, mask=rgba.getchannel("A"))
-            else:
-                photo = photo.convert("RGB")
-            data = io.BytesIO()
-            photo.save(data, format="JPEG", quality=DAILY_IMAGE_QUALITY)
-            return data.getvalue(), photo.size
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise ValueError(f"사진을 읽을 수 없습니다. 파일을 확인해 주세요. ({upload.name})") from exc
-    finally:
-        upload.seek(0)
-
-
 def theme_relationship(rels, kind, target):
     used = {rel.get("Id") for rel in rels}
     n = len(used) + 1
@@ -4308,18 +4117,16 @@ def build_theme_ppt(template, inspection_files, action_files):
                                   math.ceil(len(page_files) / photos_per_no), page_size // photos_per_no)
                 shape_id = max(int(v) for v in slide.xpath(".//p:cNvPr/@id"))
                 for i, (upload, slot) in enumerate(zip(page_files, slots), 1):
-                    jpeg, (w, h) = theme_photo_jpeg(upload)
+                    upload.seek(0)
+                    try:
+                        jpeg = photo_frame_jpeg(upload, width, height, DAILY_IMAGE_MAX_SIZE, DAILY_IMAGE_QUALITY)
+                    finally:
+                        upload.seek(0)
                     media_path = f"ppt/media/theme-{uuid.uuid4().hex}.jpeg"
-                    out.writestr(media_path, jpeg, compress_type=zipfile.ZIP_STORED)
+                    out.writestr(media_path, jpeg.getvalue(), compress_type=zipfile.ZIP_STORED)
                     rid = theme_relationship(rels, "image", posixpath.relpath(media_path, source_dir))
                     pic = CT_Picture.new_pic(shape_id + i, f"테마점검 사진 {start + i}", "",
                                              rid, slot.x, slot.y, width, height)
-                    # 원본 사진을 보존하고 PowerPoint의 가운데 자르기만 적용한다.
-                    crop = pic.blipFill.get_or_add_srcRect()
-                    if w * height > h * width:
-                        crop.l = crop.r = (1 - h * width / (w * height)) / 2
-                    else:
-                        crop.t = crop.b = (1 - w * height / (h * width)) / 2
                     slot.addprevious(pic)  # 원본 투명 틀과 테두리를 사진 위에 보존
                 changed[path] = xml_bytes(slide)
                 changed[f"{source_dir}/_rels/{posixpath.basename(path)}.rels"] = xml_bytes(rels)
@@ -4346,7 +4153,7 @@ def build_theme_ppt(template, inspection_files, action_files):
 def render_theme_inspection():
     st.markdown("---")
     st.markdown("### 테마점검")
-    result_key = "theme_inspection_result"
+    result_key = "theme_inspection_full_photo_result"
 
     def clear_result():
         st.session_state.pop(result_key, None)
