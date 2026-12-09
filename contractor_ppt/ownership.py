@@ -1,21 +1,20 @@
 """위험성평가 PPT의 작성 업체와 공정표 페이지를 원본 슬라이드 단위로 판독한다."""
 from dataclasses import dataclass
-from pathlib import Path
 import re
 from zipfile import ZipFile
 
-from .documents import ALIASES, COMPANIES, NS, SCHEDULE, WORK, hits, normalize, slide_data, xml
+from .documents import (ALIASES, COMPANIES, NS, OWNER_FIELD, SCHEDULE, WORK, Company, file_companies,
+                        hits, named_companies, normalize, slide_data, xml)
 
 
-FIELD = re.compile(r"^\s*(?:협력\s*(?:사|업체)(?:\s*명)?|업체\s*명|시공\s*사(?:\s*명)?)(?=[\s:：]|$)\s*[:：]?\s*")
 SCHEDULE_TITLE = re.compile(r"(?:공정표|공정계획표)(?:\s*[/·-]\s*위험성\s*평가)?(?:\s*[（(]?\d+\s*/\s*\d+[)）]?)?\s*$")
 EXACT_NAMES = {normalize(name) for name in COMPANIES}
-EXACT_NAMES.update(normalize(name) for group in ALIASES for name in group)
+EXACT_NAMES.update(normalize(name) for group in ALIASES.values() for name in group)
 
 
 @dataclass(frozen=True)
 class Assignment:
-    company: int | None
+    company: Company | None
     kind: str
     reason: str
 
@@ -41,14 +40,14 @@ def slide_evidence(root, height):
     unregistered = []
 
     def read_field(value, following=""):
-        field = FIELD.match(value)
+        field = OWNER_FIELD.match(value)
         if not field:
             return
         name = value[field.end():].strip() or following.strip()
         if name in {"내용", "검토내용", "검토 내용", "의견", "서명"}:
             return
         if name:
-            candidates = hits(name)
+            candidates = named_companies(name)
             owners.update(candidates)
             if not candidates and name not in unregistered:
                 unregistered.append(name)
@@ -91,7 +90,7 @@ def read_work_slides(path, filename):
     with ZipFile(path) as z:
         slides, size = slide_data(z)
         evidence = [slide_evidence(xml(z.read(part)), size[1]) for part in slides]
-    names = hits(Path(filename).stem)
+    names = file_companies(filename)
     mentioned = set().union(*(e.mentions for e in evidence))
     # 제목으로 시작한 구간, 또는 양쪽의 업체가 일치하는 후속 장에만 소속을 이어 준다.
     following = [None] * len(evidence)
@@ -110,7 +109,7 @@ def read_work_slides(path, filename):
         company = None
         reason = ""
         if e.unregistered_names:
-            reason = "등록 목록에 없는 업체명 · " + " / ".join(e.unregistered_names)
+            reason = "업체명 확인 필요 · " + " / ".join(e.unregistered_names)
         elif len(candidates) > 1:
             reason = "이 장에서 여러 업체가 판독되었습니다."
         elif candidates:

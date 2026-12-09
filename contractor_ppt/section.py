@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from .documents import COMPANIES, SCHEDULE, WORK
+from .documents import COMPANIES, SCHEDULE, WORK, company_label
 from .merger import Item, merge
 from .workflow import arrange, group_key, inspect, message, page_ranges, prepare_schedule, work_items
 
@@ -46,19 +46,29 @@ def move_item(orders, group, keys, index, delta):
     st.rerun()
 
 
+def company_choices(companies):
+    return [UNKNOWN, *COMPANIES, *sorted({c for c in companies if isinstance(c, str)})]
+
+
+def selected_company(choice):
+    if choice == UNKNOWN:
+        return None
+    return COMPANIES.index(choice) if choice in COMPANIES else choice
+
+
 def assigned_work(doc):
     automatic = doc.assignments
     companies = {a.company for a in automatic}
-    names = [UNKNOWN, *COMPANIES]
+    names = company_choices(companies)
     selected = UNKNOWN
     same_owner = len(companies) == 1
     if same_owner or None in companies:
         owner = automatic[0].company if same_owner else None
         selected = st.selectbox(
             "기본 업체" if same_owner else "미확인 장 일괄 지정", names,
-            index=0 if owner is None else owner + 1, key="contractor_default-" + doc.key,
+            index=names.index(company_label(owner) or UNKNOWN), key="contractor_default-" + doc.key,
         )
-    rows = [{"원본 장": n, "판독 업체": COMPANIES[a.company] if a.company is not None else UNKNOWN,
+    rows = [{"원본 장": n, "판독 업체": company_label(a.company) or UNKNOWN,
              "업체 수정": "기본값", "자료 구분": a.kind, "판독 근거": a.reason}
             for n, a in enumerate(automatic, 1)]
     if len(rows) > 1:
@@ -85,7 +95,7 @@ def assigned_work(doc):
         if choice == "기본값" and (same_owner or owner is None):
             choice = selected
         if choice != "기본값":
-            owner = None if choice == UNKNOWN else COMPANIES.index(choice)
+            owner = selected_company(choice)
         assignments.append((owner, row["자료 구분"]))
     return work_items(doc, assignments)
 
@@ -112,10 +122,10 @@ def render_controls():
     schedules = right.file_uploader("업체별 공정표", type=["pdf", "xls", "xlsx", "ppt", "pptx"],
                                     accept_multiple_files=True, key="contractor_schedules")
     state = st.session_state.setdefault("contractor_merge_state", {})
-    if state.get("plan_version") != 4:
+    if state.get("plan_version") != 5:
         for obsolete in ("sources", "prepared", "orders", "result"):
             state.pop(obsolete, None)
-        state["plan_version"] = 4
+        state["plan_version"] = 5
     if "workspace" not in state:
         state["workspace"] = tempfile.TemporaryDirectory(prefix="meeting-")
     root = Path(state["workspace"].name)
@@ -187,14 +197,15 @@ def render_controls():
                 if detection is None:
                     continue
                 select_key = f"contractor_firm-{item.key}-{selections[item.key]}"
+                names = company_choices([*(i.company for i in items), *detection.candidates])
                 choice = st.selectbox(
-                    f"{item.name} · {item.kind}", [UNKNOWN, *COMPANIES],
-                    index=0 if detection.company is None else detection.company + 1, key=select_key,
+                    f"{item.name} · {item.kind}", names,
+                    index=names.index(company_label(detection.company) or UNKNOWN), key=select_key,
                 )
                 if choice == UNKNOWN:
-                    candidates = " / ".join(COMPANIES[i] for i in detection.candidates)
+                    candidates = " / ".join(company_label(i) for i in detection.candidates)
                     st.warning(" ".join(filter(None, (detection.reason, candidates))) or UNKNOWN)
-                corrected.append(replace(item, company=None if choice == UNKNOWN else COMPANIES.index(choice)))
+                corrected.append(replace(item, company=selected_company(choice)))
     ordered = arrange(corrected, orders)
     rows = []
     position = 1
@@ -205,7 +216,7 @@ def render_controls():
             end = position + item.pages - 1
             span = str(position) if end == position else f"{position}–{end}"
             position = end + 1
-        rows.append({"업체명": COMPANIES[item.company] if item.company is not None else UNKNOWN,
+        rows.append({"업체명": company_label(item.company) or UNKNOWN,
                      "자료 구분": item.kind, "파일명": item.name,
                      "원본 장": page_ranges(item.slide_numbers) or "전체",
                      "예상 슬라이드 수": item.pages or None, "배치 페이지": span})
@@ -221,7 +232,7 @@ def render_controls():
             for group, members in groups.items():
                 if len(members) < 2:
                     continue
-                st.write(f"{COMPANIES[group[0]]} · {members[0].kind}")
+                st.write(f"{company_label(group[0])} · {members[0].kind}")
                 keys = [f.key for f in members]
                 for i, f in enumerate(members):
                     label, up, down = st.columns([6, 1, 1])

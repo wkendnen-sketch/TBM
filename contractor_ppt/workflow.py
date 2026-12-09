@@ -6,7 +6,7 @@ from pymupdf import FileDataError
 from zipfile import BadZipFile
 
 from .documents import (
-    COMPANIES, SCHEDULE, WORK, classify, natural, normalize_office, print_workbook,
+    SCHEDULE, WORK, classify, company_rank, natural, normalize_office, print_workbook,
     read_pdf, read_ppt, selected_evidence, workbook_sheets,
 )
 from .merger import Item
@@ -90,7 +90,7 @@ def page_ranges(numbers):
 
 
 def group_key(item):
-    return (len(COMPANIES) if item.company is None else item.company, int(item.kind == WORK))
+    return (item.company, int(item.kind == WORK))
 
 
 def arrange(items, orders=None):
@@ -100,7 +100,7 @@ def arrange(items, orders=None):
     def ordering(item):
         group = group_key(item)
         ranks = positions.get(group, {})
-        return group, ranks.get(item.key, len(ranks)), natural(item.name), item.name, item.key
+        return company_rank(item.company), group[1], ranks.get(item.key, len(ranks)), natural(item.name), item.name, item.key
     return sorted(items, key=ordering)
 
 

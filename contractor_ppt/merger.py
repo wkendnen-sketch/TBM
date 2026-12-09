@@ -19,7 +19,7 @@ import pymupdf as pdf
 from PIL import Image
 from pptx import Presentation
 
-from .documents import (P, A, R, CT, PKG, NS, RID, convert, xml, xml_bytes, slide_data,
+from .documents import (Company, P, A, R, CT, PKG, NS, RID, convert, xml, xml_bytes, slide_data,
                        rel_path, resolve, PDF_LOCK)
 from .report_colors import (ReportColors, apply_report_fills, expected_report_fills,
                             has_green_theme, saved_fills_match)
@@ -28,7 +28,7 @@ from .report_colors import (ReportColors, apply_report_fills, expected_report_fi
 class Item:
     key: str
     name: str
-    company: int | None
+    company: Company | None
     kind: str
     path: Path          # 정규화된 PPTX 또는 인쇄된 PDF
     pages: int

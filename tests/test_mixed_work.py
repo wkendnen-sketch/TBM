@@ -72,12 +72,12 @@ class MixedWork(unittest.TestCase):
         self.add("시공 계획", "미등록회사")
         self.add("작업자료", "원영")
         doc = self.inspect()
-        self.assertEqual([a.company for a in doc.assignments], [None,1,1,None,None,0])
-        self.assertIn("미등록회사", doc.assignments[4].reason)
+        self.assertEqual([a.company for a in doc.assignments], [None,1,1,None,"미등록회사",0])
+        self.assertEqual(doc.assignments[4].reason, "업체명 항목")
         self.assertEqual(doc.assignments[1].kind, SCHEDULE)
         assigned = [((0 if a.company is None else a.company),a.kind) for a in doc.assignments]
         parts = arrange(work_items(doc,assigned))
-        self.assertEqual([p.slide_numbers for p in parts], [(1,4,5,6),(2,),(3,)])
+        self.assertEqual([p.slide_numbers for p in parts], [(1,4,6),(2,),(3,),(5,)])
         self.assertEqual(merge(parts,self.folder / "out.pptx"), 6)
 
     def test_filename_conflict_is_local(self):
@@ -89,7 +89,7 @@ class MixedWork(unittest.TestCase):
 
     def test_new_contractors_follow_existing_order_in_mixed_deck(self):
         firms = ["대오정공", "디에스시스템", "매송시스템", "삼현종합", "새턴바스"]
-        self.assertEqual(COMPANIES[26:], ("㈜웰시스템", *("㈜" + name for name in firms)))
+        self.assertEqual(COMPANIES[26:32], ("㈜웰시스템", *("㈜" + name for name in firms)))
         for name in reversed(firms):
             self.add("위험성 평가서", "(주) " + name)
         self.add("위험성 평가서", "주식회사 웰시스템")
