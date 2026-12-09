@@ -1,7 +1,5 @@
 """위험성 평가서 양식에서 표 전체가 LibreOffice 녹색으로 지정된 경우를 보정한다."""
-from zipfile import ZipFile
-
-from .documents import A, NS, rel_path, relations, resolve, slide_data, xml
+from .documents import A, NS, rel_path, relations, resolve, xml
 
 
 def cell_text(cell):
@@ -103,17 +101,34 @@ class ReportColors:
         return report_fills(slide) if self.layouts[layout] else []
 
 
-def has_green_report(path):
-    with ZipFile(path) as archive:
-        # 정상 Office 양식은 슬라이드를 다시 읽을 필요가 없다.
-        if not any(b"18A303" in archive.read(n).upper() for n in archive.namelist()
-                   if n.startswith("ppt/theme/") and n.endswith(".xml") and "/_rels/" not in n):
-            return False
-        repair = ReportColors(archive)
-        return any(repair.changes(part, xml(archive.read(part))) for part in slide_data(archive)[0])
+def has_green_theme(archive):
+    return any(b"18A303" in archive.read(n).upper() for n in archive.namelist()
+               if n.startswith("ppt/theme/") and n.endswith(".xml") and "/_rels/" not in n)
 
 
 def apply_report_fills(changes):
     for color, rgb in changes:
         color.tag = f"{{{A}}}srgbClr"
         color.set("val", rgb)
+
+
+def expected_report_fills(slide, changes):
+    by_element = dict(changes)
+    return tuple(by_element.get(cell.find("a:tcPr/a:solidFill/a:schemeClr", NS))
+                 for cell in slide.iter(f"{{{A}}}tc"))
+
+
+def saved_fills_match(slide, expected):
+    cells = list(slide.iter(f"{{{A}}}tc"))
+    if len(cells) != len(expected):
+        return False
+    for cell, rgb in zip(cells, expected):
+        if rgb is None:
+            continue
+        fill = cell.find("a:tcPr/a:solidFill", NS)
+        if fill is None or len(fill) != 1:
+            return False
+        color = fill[0]
+        if color.tag != f"{{{A}}}srgbClr" or len(color) or color.get("val") != rgb:
+            return False
+    return True

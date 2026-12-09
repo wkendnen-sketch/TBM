@@ -21,7 +21,8 @@ from pptx import Presentation
 
 from .documents import (P, A, R, CT, PKG, NS, RID, convert, xml, xml_bytes, slide_data,
                        rel_path, resolve, PDF_LOCK)
-from .report_colors import ReportColors, apply_report_fills
+from .report_colors import (ReportColors, apply_report_fills, expected_report_fills,
+                            has_green_theme, saved_fills_match)
 
 @dataclass(frozen=True)
 class Item:
@@ -138,8 +139,7 @@ def pad_native_slide(root, bg_page, dims, canvas, add_image_rel):
     cs.replace(old_tree, tree)
 
 class Package:
-    def __init__(self, out, base, repair_report_colors):
-        self.repair_report_colors = repair_report_colors
+    def __init__(self, out, base):
         self.out = out
         self.original = base
         self.taken = set(base.namelist())
@@ -157,6 +157,7 @@ class Package:
         self.master_id = 2147500000
         self.counts = {}
         self.expected_paths = []
+        self.expected_fills = {}
 
     def alloc(self, path):
         directory, base = posixpath.split(path)
@@ -206,7 +207,7 @@ class Package:
                 self.copy_graph(src, slides, size, canvas, bg)
 
     def copy_graph(self, src, slides, size, canvas, bg):
-        report_colors = ReportColors(src) if self.repair_report_colors else None
+        report_colors = ReportColors(src) if has_green_theme(src) else None
         manifest = xml(src.read("[Content_Types].xml"))
         from urllib.parse import unquote
         types = {unquote(t.get("PartName")[1:]): t.get("ContentType") for t in manifest if t.get("PartName")}
@@ -284,7 +285,10 @@ class Package:
             if role in ("slideMaster+xml", "slideLayout+xml", "slide+xml", "notesMaster+xml"):
                 root = xml(src.read(old))
                 if role == "slide+xml" and report_colors is not None:
-                    apply_report_fills(report_colors.changes(old, root))
+                    changes = report_colors.changes(old, root)
+                    if changes:
+                        self.expected_fills[new] = expected_report_fills(root, changes)
+                        apply_report_fills(changes)
                 if role == "slideMaster+xml":
                     rid = self.add_rel(self.r, "slideMaster", posixpath.relpath(new, "ppt"))
                     E.SubElement(self.masters, f"{{{P}}}sldMasterId", {"id": self.new_master_id(), RID: rid})
@@ -315,6 +319,21 @@ class Package:
             if len(rels):
                 self.out.writestr(rel_path(new), xml_bytes(rels))
 
+    def verify_report_colors(self, archive, slides, items):
+        detector = ReportColors(archive) if has_green_theme(archive) else None
+        if not self.expected_fills and detector is None:
+            return
+        filenames = (item.name for item in items for _ in range(item.pages))
+        for number, (part, name) in enumerate(zip(slides, filenames), 1):
+            expected = self.expected_fills.get(part)
+            slide = xml(archive.read(part))
+            if expected is not None:
+                ok = saved_fills_match(slide, expected)
+            else:
+                ok = detector is None or not detector.changes(part, slide)
+            if not ok:
+                raise ValueError(f"{name} — 통합 {number}장의 위험성평가서 표 색상 검증에 실패했습니다.")
+
     def finish(self):
         overrides = {"ppt/presentation.xml": self.p, rel_path("ppt/presentation.xml"): self.r,
                    "[Content_Types].xml": self.ct, "ppt/tableStyles.xml": self.tables}
@@ -329,7 +348,7 @@ class Package:
             data = xml_bytes(overrides[entry.filename]) if entry.filename in overrides else self.original.read(entry)
             self.out.writestr(entry, data)
 
-def merge(items, dest, *, repair_report_colors=False):
+def merge(items, dest):
     dest = Path(dest).resolve()
     if not items:
         raise ValueError("병합할 파일이 없습니다.")
@@ -343,7 +362,7 @@ def merge(items, dest, *, repair_report_colors=False):
         seed.save(blank)
         pending = temp/"result.pptx"
         with ZipFile(blank) as base, ZipFile(pending, "w", ZIP_DEFLATED, compresslevel=4) as out:
-            pkg = Package(out, base, repair_report_colors)
+            pkg = Package(out, base)
             # 원본별 한 번만 가져온 뒤 출력 순서로 슬라이드 목록만 재배치한다.
             # 같은 PPT 안에서 서로 다른 업체 장을 가리키는 하이퍼링크도 같은 개체를 참조한다.
             sources = {}
@@ -386,5 +405,6 @@ def merge(items, dest, *, repair_report_colors=False):
                 raise ValueError("저장한 PPTX의 페이지 수 또는 순서가 미리보기와 다릅니다.")
             if len(set(saved)) != len(saved) or final.testzip() is not None:
                 raise ValueError("저장한 PPTX의 무결성 검사에 실패했습니다.")
+            pkg.verify_report_colors(final, saved, items)
         os.replace(pending, dest)
     return len(saved)

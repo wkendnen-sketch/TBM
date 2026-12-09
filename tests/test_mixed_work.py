@@ -10,7 +10,7 @@ from pptx import Presentation
 from pptx.util import Inches
 from PIL import Image
 
-from contractor_ppt.documents import SCHEDULE, WORK
+from contractor_ppt.documents import COMPANIES, SCHEDULE, WORK
 from contractor_ppt.merger import merge
 from contractor_ppt.workflow import arrange, inspect, prepare_schedule, work_items
 
@@ -73,6 +73,7 @@ class MixedWork(unittest.TestCase):
         self.add("작업자료", "원영")
         doc = self.inspect()
         self.assertEqual([a.company for a in doc.assignments], [None,1,1,None,None,0])
+        self.assertIn("미등록회사", doc.assignments[4].reason)
         self.assertEqual(doc.assignments[1].kind, SCHEDULE)
         assigned = [((0 if a.company is None else a.company),a.kind) for a in doc.assignments]
         parts = arrange(work_items(doc,assigned))
@@ -85,3 +86,14 @@ class MixedWork(unittest.TestCase):
         doc = self.inspect("진솔.pptx")
         self.assertEqual([a.company for a in doc.assignments], [1,None])
         self.assertIn("파일명", doc.assignments[1].reason)
+
+    def test_new_contractors_follow_existing_order_in_mixed_deck(self):
+        firms = ["대오정공", "디에스시스템", "매송시스템", "삼현종합", "새턴바스"]
+        self.assertEqual(COMPANIES[26:], ("㈜웰시스템", *("㈜" + name for name in firms)))
+        for name in reversed(firms):
+            self.add("위험성 평가서", "(주) " + name)
+        self.add("위험성 평가서", "주식회사 웰시스템")
+        doc = self.inspect()
+        plan = arrange(work_items(doc, [(a.company, a.kind) for a in doc.assignments]))
+        self.assertEqual([(i.company, i.slide_numbers) for i in plan],
+                         [(26, (6,)), (27, (5,)), (28, (4,)), (29, (3,)), (30, (2,)), (31, (1,))])

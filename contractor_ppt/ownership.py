@@ -25,7 +25,7 @@ class SlideEvidence:
     owners: set
     headings: set
     mentions: set
-    unidentified_owner: bool
+    unregistered_names: tuple[str, ...]
     has_text: bool
     schedule: bool
 
@@ -37,10 +37,10 @@ def shape_text(shape, paragraph_path):
 
 def slide_evidence(root, height):
     owners, headings, mentions = set(), set(), set()
-    has_text = schedule = unidentified_owner = False
+    has_text = schedule = False
+    unregistered = []
 
     def read_field(value, following=""):
-        nonlocal unidentified_owner
         field = FIELD.match(value)
         if not field:
             return
@@ -50,8 +50,8 @@ def slide_evidence(root, height):
         if name:
             candidates = hits(name)
             owners.update(candidates)
-            if not candidates:
-                unidentified_owner = True
+            if not candidates and name not in unregistered:
+                unregistered.append(name)
 
     # 형제 텍스트 상자로 된 '협력사명'과 값, 표의 인접 셀(병합 셀 포함)을 처리한다.
     shapes = root.xpath(".//p:sp", namespaces=NS)
@@ -84,7 +84,7 @@ def slide_evidence(root, height):
             mentions.update(hits(" / ".join(cells)))
         for i, cell in enumerate(cells):
             read_field(cell, cells[i+1] if i+1 < len(cells) else "")
-    return SlideEvidence(owners, headings, mentions, unidentified_owner, has_text, schedule)
+    return SlideEvidence(owners, headings, mentions, tuple(unregistered), has_text, schedule)
 
 
 def read_work_slides(path, filename):
@@ -100,8 +100,8 @@ def read_work_slides(path, filename):
         e = evidence[i]
         following[i] = next_owner
         markers = e.owners | e.headings
-        if markers or e.unidentified_owner:
-            next_owner = next(iter(markers)) if len(markers) == 1 and not e.unidentified_owner else None
+        if markers or e.unregistered_names:
+            next_owner = next(iter(markers)) if len(markers) == 1 and not e.unregistered_names else None
     result = []
     context = section = None
     for i, e in enumerate(evidence):
@@ -109,8 +109,8 @@ def read_work_slides(path, filename):
         candidates = strong or e.mentions
         company = None
         reason = ""
-        if e.unidentified_owner:
-            reason = "업체명 항목의 값을 확인하세요."
+        if e.unregistered_names:
+            reason = "등록 목록에 없는 업체명 · " + " / ".join(e.unregistered_names)
         elif len(candidates) > 1:
             reason = "이 장에서 여러 업체가 판독되었습니다."
         elif candidates:

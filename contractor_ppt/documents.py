@@ -26,6 +26,7 @@ COMPANIES = (
     "㈜경풍산업", "동방건영㈜", "대한건축(주)", "태명실업", "㈜현대리바트", "㈜정봉건설",
     "한얼알앤디", "장한건설", "㈜장원조경", "청암기업㈜", "㈜유셀네트웍스", "티케이엘리베이터",
     "(유)엠케이지", "㈜금성설비기술공영", "㈜이일엔지니어링", "㈜웰시스템",
+    "㈜대오정공", "㈜디에스시스템", "㈜매송시스템", "㈜삼현종합", "㈜새턴바스",
 )
 ALIASES = (
     ("원영",), (), ("청오", "청오방수"), ("우신",), ("MS건설산업", "MS건설", "엠에스건설"),
@@ -33,6 +34,7 @@ ALIASES = (
     (), (), (), (), (), ("리바트",), (), ("한얼R&D",), ("장한",), ("장원",),
     ("청암",), ("유셀네트워크", "유셀"), ("TK엘리베이터", "TKE"), ("MKG", "엠케이지", "엠케이쥐"),
     ("금성설비", "금성"), ("이일엔지니어링",), ("웰시스템",),
+    (), (), (), (), (),
 )
 OFFICE_LOCK = Lock()  # 여러 사용자 요청이 작은 서버에서 LibreOffice를 동시에 띄우지 않도록 한다.
 PDF_LOCK = RLock()  # 여러 Streamlit 세션에서 같은 프로세스의 PDF 엔진 동시 호출을 방지한다.
@@ -56,7 +58,7 @@ def normalize(value):
     text = re.sub(r"(?<=[a-z])[\s_]+(?=[a-z])", "|", text)
     return re.sub(r"주식회사|유한회사|\(\s*[주유]\s*\)|[\s_·ㆍ]+", "", text)
 
-_ALIAS = {normalize(alias): i for i, (co, names) in enumerate(zip(COMPANIES, ALIASES))
+_ALIAS = {normalize(alias): i for i, (co, names) in enumerate(zip(COMPANIES, ALIASES, strict=True))
           for alias in (co, *names)}
 _pattern = []
 for name in sorted(_ALIAS, key=len, reverse=True):

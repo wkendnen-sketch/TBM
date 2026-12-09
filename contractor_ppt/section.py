@@ -112,10 +112,10 @@ def render_controls():
     schedules = right.file_uploader("업체별 공정표", type=["pdf", "xls", "xlsx", "ppt", "pptx"],
                                     accept_multiple_files=True, key="contractor_schedules")
     state = st.session_state.setdefault("contractor_merge_state", {})
-    if state.get("plan_version") != 3:
+    if state.get("plan_version") != 4:
         for obsolete in ("sources", "prepared", "orders", "result"):
             state.pop(obsolete, None)
-        state["plan_version"] = 3
+        state["plan_version"] = 4
     if "workspace" not in state:
         state["workspace"] = tempfile.TemporaryDirectory(prefix="meeting-")
     root = Path(state["workspace"].name)
@@ -233,10 +233,7 @@ def render_controls():
     for key, error in errors.items():
         st.error(f"{inputs[key][0].name} — {error}")
 
-    repair = False
-    if any(doc.green_report for doc in cache.values()):
-        repair = st.checkbox("위험성평가서 녹색 표 보정", value=True, key="contractor_report_color")
-    signature = (repair, tuple((i.key, i.company, selections.get(i.key), i.pages, i.slide_numbers) for i in ordered))
+    signature = tuple((i.key, i.company, selections.get(i.key), i.pages, i.slide_numbers) for i in ordered)
     path = root / "meeting.pptx"
     if state.get("result", (None,))[0] != signature:
         state.pop("result", None)
@@ -246,7 +243,7 @@ def render_controls():
         path.unlink(missing_ok=True)
         try:
             with st.spinner("PPT 생성 중…"):
-                count = merge(ordered, path, repair_report_colors=repair)
+                count = merge(ordered, path)
                 day = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y%m%d")
                 state["result"] = (signature, count, day)
         except Exception as exc:

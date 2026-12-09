@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from copy import copy
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from pptx import Presentation
@@ -10,7 +11,15 @@ from pptx.util import Inches
 
 from contractor_ppt.documents import A, NS, WORK, slide_data, xml, xml_bytes
 from contractor_ppt.merger import Item, merge
-from contractor_ppt.report_colors import has_green_report
+from contractor_ppt.report_colors import ReportColors, has_green_theme
+
+
+def has_green_report(path):
+    with ZipFile(path) as archive:
+        if not has_green_theme(archive):
+            return False
+        repair = ReportColors(archive)
+        return any(repair.changes(part, xml(archive.read(part))) for part in slide_data(archive)[0])
 
 
 class ReportColorTest(unittest.TestCase):
@@ -62,25 +71,55 @@ class ReportColorTest(unittest.TestCase):
                 out.writestr(copy(info), buf)
         return path
 
-    def test_repair_scoped_to_report_and_optional(self):
+    def test_repair_scoped_to_report(self):
         src = self.fixture()
         self.assertTrue(has_green_report(src))
         with ZipFile(src) as z:
             _, size = slide_data(z)
         item = Item("sample", "예시", 0, WORK, src, 2, size)
-        for enabled in (False, True):
-            out = self.directory / f"out-{enabled}.pptx"
-            self.assertEqual(merge([item], out, repair_report_colors=enabled), 2)
-            with ZipFile(out) as z:
-                first, other = slide_data(z)[0]
-                body = xml(z.read(first)).findall(".//a:tbl", NS)[1]
-                colors = body.xpath("a:tr/a:tc/a:tcPr/a:solidFill/*/@val", namespaces=NS)
-                self.assertEqual(colors, ["C0C0C0"]*5 + ["FFFFFF"]*3 + ["FCBA03", "FFFFFF"]
-                                 if enabled else ["accent1"]*10)
-                self.assertEqual(xml(z.read(other)).xpath(".//a:tcPr/a:solidFill/*/@val", namespaces=NS),
-                                 ["accent1", "accent1"])
-                self.assertEqual("".join(body.xpath("a:tr[2]/a:tc[4]//a:t/text()", namespaces=NS)),
-                                 "[추가: 예시] 대책")
+        out = self.directory / "out.pptx"
+        self.assertEqual(merge([item], out), 2)
+        with ZipFile(out) as z:
+            first, other = slide_data(z)[0]
+            body = xml(z.read(first)).findall(".//a:tbl", NS)[1]
+            colors = body.xpath("a:tr/a:tc/a:tcPr/a:solidFill/*/@val", namespaces=NS)
+            self.assertEqual(colors, ["C0C0C0"]*5 + ["FFFFFF"]*3 + ["FCBA03", "FFFFFF"])
+            self.assertEqual(xml(z.read(other)).xpath(".//a:tcPr/a:solidFill/*/@val", namespaces=NS),
+                             ["accent1", "accent1"])
+            self.assertEqual("".join(body.xpath("a:tr[2]/a:tc[4]//a:t/text()", namespaces=NS)),
+                             "[추가: 예시] 대책")
+
+    def test_saved_output_with_one_incorrect_fill_is_rejected(self):
+        from contractor_ppt.report_colors import apply_report_fills
+        src = self.fixture()
+        with ZipFile(src) as z:
+            _, size = slide_data(z)
+        item = Item("sample", "예시.pptx", 0, WORK, src, 2, size)
+        out = self.directory / "result.pptx"
+        def incomplete_repair(changes):
+            apply_report_fills(changes)
+            changes[-1][0].set("val", "18A303")
+        with patch("contractor_ppt.merger.apply_report_fills", side_effect=incomplete_repair):
+            with self.assertRaisesRegex(ValueError, r"예시\.pptx — 통합 1장.*색상 검증"):
+                merge([item], out)
+        self.assertFalse(out.exists())
+
+    def test_final_scan_catches_slide_missed_by_import(self):
+        from contractor_ppt.report_colors import ReportColors
+        src = self.fixture()
+        with ZipFile(src) as z:
+            _, size = slide_data(z)
+        item = Item("sample", "예시.pptx", 0, WORK, src, 2, size)
+        out = self.directory / "result.pptx"
+        original = ReportColors.changes
+        def only_detect_after_save(detector, part, slide):
+            if Path(detector.archive.filename) == src:
+                return []
+            return original(detector, part, slide)
+        with patch.object(ReportColors, "changes", only_detect_after_save):
+            with self.assertRaisesRegex(ValueError, "통합 1장.*색상 검증"):
+                merge([item], out)
+        self.assertFalse(out.exists())
 
     def test_distinguishes_normal_theme_overrides_and_deliberate_fills(self):
         for settings in [dict(theme="Office"), dict(shade="4472C4"), dict(override=True), dict(mixed=True), dict(sparse=True)]:
