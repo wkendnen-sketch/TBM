@@ -9,6 +9,7 @@ from .documents import (
     COMPANIES, SCHEDULE, WORK, classify, natural, normalize_office, print_workbook,
     read_pdf, read_ppt, selected_evidence, workbook_sheets,
 )
+from .report_colors import has_green_report
 from .merger import Item
 from .ownership import read_work_slides
 
@@ -24,6 +25,7 @@ class Source:
     pages: int = 0
     size: tuple | None = None
     assignments: tuple = ()
+    green_report: bool = False
 
 
 def inspect(key, name, kind, path):
@@ -43,6 +45,8 @@ def inspect(key, name, kind, path):
         doc.pages = len(doc.assignments)
     else:
         doc.evidence, doc.pages, doc.size = read_ppt(path)
+    if path.suffix.lower() == ".pptx":
+        doc.green_report = has_green_report(path)
     return doc
 
 

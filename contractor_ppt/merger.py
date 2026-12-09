@@ -21,6 +21,7 @@ from pptx import Presentation
 
 from .documents import (P, A, R, CT, PKG, NS, RID, convert, xml, xml_bytes, slide_data,
                        rel_path, resolve, PDF_LOCK)
+from .report_colors import ReportColors, apply_report_fills
 
 @dataclass(frozen=True)
 class Item:
@@ -137,7 +138,8 @@ def pad_native_slide(root, bg_page, dims, canvas, add_image_rel):
     cs.replace(old_tree, tree)
 
 class Package:
-    def __init__(self, out, base):
+    def __init__(self, out, base, repair_report_colors):
+        self.repair_report_colors = repair_report_colors
         self.out = out
         self.original = base
         self.taken = set(base.namelist())
@@ -204,6 +206,7 @@ class Package:
                 self.copy_graph(src, slides, size, canvas, bg)
 
     def copy_graph(self, src, slides, size, canvas, bg):
+        report_colors = ReportColors(src) if self.repair_report_colors else None
         manifest = xml(src.read("[Content_Types].xml"))
         from urllib.parse import unquote
         types = {unquote(t.get("PartName")[1:]): t.get("ContentType") for t in manifest if t.get("PartName")}
@@ -280,6 +283,8 @@ class Package:
             role = mime.split(".")[-1]
             if role in ("slideMaster+xml", "slideLayout+xml", "slide+xml", "notesMaster+xml"):
                 root = xml(src.read(old))
+                if role == "slide+xml" and report_colors is not None:
+                    apply_report_fills(report_colors.changes(old, root))
                 if role == "slideMaster+xml":
                     rid = self.add_rel(self.r, "slideMaster", posixpath.relpath(new, "ppt"))
                     E.SubElement(self.masters, f"{{{P}}}sldMasterId", {"id": self.new_master_id(), RID: rid})
@@ -324,7 +329,7 @@ class Package:
             data = xml_bytes(overrides[entry.filename]) if entry.filename in overrides else self.original.read(entry)
             self.out.writestr(entry, data)
 
-def merge(items, dest):
+def merge(items, dest, *, repair_report_colors=False):
     dest = Path(dest).resolve()
     if not items:
         raise ValueError("병합할 파일이 없습니다.")
@@ -338,7 +343,7 @@ def merge(items, dest):
         seed.save(blank)
         pending = temp/"result.pptx"
         with ZipFile(blank) as base, ZipFile(pending, "w", ZIP_DEFLATED, compresslevel=4) as out:
-            pkg = Package(out, base)
+            pkg = Package(out, base, repair_report_colors)
             # 원본별 한 번만 가져온 뒤 출력 순서로 슬라이드 목록만 재배치한다.
             # 같은 PPT 안에서 서로 다른 업체 장을 가리키는 하이퍼링크도 같은 개체를 참조한다.
             sources = {}
