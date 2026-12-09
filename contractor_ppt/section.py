@@ -11,7 +11,7 @@ import streamlit as st
 
 from .documents import COMPANIES, SCHEDULE, WORK
 from .merger import Item, merge
-from .workflow import arrange, group_key, inspect, message, prepare
+from .workflow import arrange, group_key, inspect, message, page_ranges, prepare_schedule, work_items
 
 UNKNOWN = "업체 확인 필요"
 
@@ -46,6 +46,50 @@ def move_item(orders, group, keys, index, delta):
     st.rerun()
 
 
+def assigned_work(doc):
+    automatic = doc.assignments
+    companies = {a.company for a in automatic}
+    names = [UNKNOWN, *COMPANIES]
+    selected = UNKNOWN
+    same_owner = len(companies) == 1
+    if same_owner or None in companies:
+        owner = automatic[0].company if same_owner else None
+        selected = st.selectbox(
+            "기본 업체" if same_owner else "미확인 장 일괄 지정", names,
+            index=0 if owner is None else owner + 1, key="contractor_default-" + doc.key,
+        )
+    rows = [{"원본 장": n, "판독 업체": COMPANIES[a.company] if a.company is not None else UNKNOWN,
+             "업체 수정": "기본값", "자료 구분": a.kind, "판독 근거": a.reason}
+            for n, a in enumerate(automatic, 1)]
+    if len(rows) > 1:
+        rows = st.data_editor(
+            rows, key="contractor_pages-" + doc.key, hide_index=True, use_container_width=True,
+            disabled=["원본 장", "판독 업체", "판독 근거"],
+            column_config={
+                "업체 수정": st.column_config.SelectboxColumn(options=["기본값", *names], required=True),
+                "자료 구분": st.column_config.SelectboxColumn(options=[WORK, SCHEDULE], required=True),
+            },
+        )
+    else:
+        rows[0]["자료 구분"] = st.selectbox("자료 구분", [WORK, SCHEDULE],
+            index=int(automatic[0].kind == SCHEDULE), key="contractor_kind-" + doc.key)
+        if automatic[0].company is None:
+            st.warning(automatic[0].reason)
+    rows = sorted(rows, key=lambda row: row["원본 장"])
+    if [r["원본 장"] for r in rows] != list(range(1, doc.pages + 1)):
+        raise ValueError("원본 장 번호가 누락되거나 중복되었습니다.")
+    assignments = []
+    for a, row in zip(automatic, rows):
+        owner = a.company
+        choice = row["업체 수정"]
+        if choice == "기본값" and (same_owner or owner is None):
+            choice = selected
+        if choice != "기본값":
+            owner = None if choice == UNKNOWN else COMPANIES.index(choice)
+        assignments.append((owner, row["자료 구분"]))
+    return work_items(doc, assignments)
+
+
 def render():
     st.markdown("---")
     st.subheader("업체별 PPT 병합", anchor="contractor-ppt-merge")
@@ -68,6 +112,10 @@ def render_controls():
     schedules = right.file_uploader("업체별 공정표", type=["pdf", "xls", "xlsx", "ppt", "pptx"],
                                     accept_multiple_files=True, key="contractor_schedules")
     state = st.session_state.setdefault("contractor_merge_state", {})
+    if state.get("plan_version") != 2:
+        for obsolete in ("sources", "prepared", "orders", "result"):
+            state.pop(obsolete, None)
+        state["plan_version"] = 2
     if "workspace" not in state:
         state["workspace"] = tempfile.TemporaryDirectory(prefix="meeting-")
     root = Path(state["workspace"].name)
@@ -87,7 +135,7 @@ def render_controls():
         for tag in [tag for tag in plans if tag[0] == key]:
             del plans[tag]
     for group, keys in list(orders.items()):
-        orders[group] = [key for key in keys if key in inputs]
+        orders[group] = [key for key in keys if key.partition(":")[0] in inputs]
     live_uploads = {(kind, file.file_id) for file, kind in inputs.values()}
     for token in set(state.get("identities", {})) - live_uploads:
         del state["identities"][token]
@@ -105,6 +153,13 @@ def render_controls():
             if key not in cache:
                 cache[key] = load_source(root, key, file, kind)
             doc = cache[key]
+            if doc.assignments:
+                with sheet_controls.expander(
+                    f"{file.name} · 슬라이드별 업체 지정",
+                    expanded=any(a.company is None for a in doc.assignments),
+                ):
+                    items.extend(assigned_work(doc))
+                continue
             selection = ()
             if doc.sheets is not None:
                 with sheet_controls:
@@ -116,7 +171,7 @@ def render_controls():
             selections[key] = selection
             tag = (key, selection)
             if tag not in plans:
-                plans[tag] = prepare(doc, selection)
+                plans[tag] = prepare_schedule(doc, selection)
             item, detection = plans[tag]
             items.append(item)
             detections[key] = detection
@@ -124,22 +179,22 @@ def render_controls():
             errors[key] = message(exc)
             items.append(Item(key, file.name, None, kind, root, 0))
 
-    corrected = []
-    with st.expander("업체 지정", expanded=any(d.company is None for d in detections.values())):
-        for item in items:
-            detection = detections.get(item.key)
-            if detection is None:
-                corrected.append(item)
-                continue
-            select_key = f"contractor_firm-{item.key}-{selections[item.key]}"
-            choice = st.selectbox(
-                f"{item.name} · {item.kind}", [UNKNOWN, *COMPANIES],
-                index=0 if detection.company is None else detection.company + 1, key=select_key,
-            )
-            if choice == UNKNOWN:
-                candidates = " / ".join(COMPANIES[i] for i in detection.candidates)
-                st.warning(" ".join(filter(None, (detection.reason, candidates))) or UNKNOWN)
-            corrected.append(replace(item, company=None if choice == UNKNOWN else COMPANIES.index(choice)))
+    corrected = [item for item in items if item.key not in detections]
+    if detections:
+        with st.expander("공정표 업체 지정", expanded=any(d.company is None for d in detections.values())):
+            for item in items:
+                detection = detections.get(item.key)
+                if detection is None:
+                    continue
+                select_key = f"contractor_firm-{item.key}-{selections[item.key]}"
+                choice = st.selectbox(
+                    f"{item.name} · {item.kind}", [UNKNOWN, *COMPANIES],
+                    index=0 if detection.company is None else detection.company + 1, key=select_key,
+                )
+                if choice == UNKNOWN:
+                    candidates = " / ".join(COMPANIES[i] for i in detection.candidates)
+                    st.warning(" ".join(filter(None, (detection.reason, candidates))) or UNKNOWN)
+                corrected.append(replace(item, company=None if choice == UNKNOWN else COMPANIES.index(choice)))
     ordered = arrange(corrected, orders)
     rows = []
     position = 1
@@ -152,6 +207,7 @@ def render_controls():
             position = end + 1
         rows.append({"업체명": COMPANIES[item.company] if item.company is not None else UNKNOWN,
                      "자료 구분": item.kind, "파일명": item.name,
+                     "원본 장": page_ranges(item.slide_numbers) or "전체",
                      "예상 슬라이드 수": item.pages or None, "배치 페이지": span})
     with preview:
         st.dataframe(rows, hide_index=True, use_container_width=True)
@@ -177,7 +233,7 @@ def render_controls():
     for key, error in errors.items():
         st.error(f"{inputs[key][0].name} — {error}")
 
-    signature = tuple((i.key, i.company, selections.get(i.key), i.pages) for i in ordered)
+    signature = tuple((i.key, i.company, selections.get(i.key), i.pages, i.slide_numbers) for i in ordered)
     path = root / "meeting.pptx"
     if state.get("result", (None,))[0] != signature:
         state.pop("result", None)
@@ -194,7 +250,7 @@ def render_controls():
             st.error(f"PPT 생성 실패 — {message(exc)}")
     if ready and state.get("result") and path.is_file():
         _, count, day = state["result"]
-        st.success(f"업체 {len(set(i.company for i in ordered))}개 · 반영한 파일 {len(ordered)}개 · 최종 슬라이드 {count}장")
+        st.success(f"업체 {len(set(i.company for i in ordered))}개 · 반영한 파일 {len(inputs)}개 · 최종 슬라이드 {count}장")
         with path.open("rb") as data:
             st.download_button("통합 PPT 다운로드", data=data, key="contractor_download",
                                file_name=f"일일안전회의_업체별통합_{day}.pptx",

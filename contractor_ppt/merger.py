@@ -31,6 +31,8 @@ class Item:
     path: Path          # 정규화된 PPTX 또는 인쇄된 PDF
     pages: int
     size: tuple[int, int] | None = None
+    slide_numbers: tuple[int, ...] = ()  # 원본 1번 장부터 센 번호
+    source_key: str = ""
 
 def pdf_image(page):
     w, h = page.rect.width, page.rect.height
@@ -337,17 +339,41 @@ def merge(items, dest):
         pending = temp/"result.pptx"
         with ZipFile(blank) as base, ZipFile(pending, "w", ZIP_DEFLATED, compresslevel=4) as out:
             pkg = Package(out, base)
-            for i, item in enumerate(items):
-                work = temp/str(i)
+            # 원본별 한 번만 가져온 뒤 출력 순서로 슬라이드 목록만 재배치한다.
+            # 같은 PPT 안에서 서로 다른 업체 장을 가리키는 하이퍼링크도 같은 개체를 참조한다.
+            sources = {}
+            for item in items:
+                sources.setdefault(item.source_key or item.key, []).append(item)
+            imported = {}
+            for i, (key, parts) in enumerate(sources.items()):
+                item = parts[0]
+                work = temp / str(i)
                 work.mkdir()
                 try:
                     source = item.path
+                    if any(part.path != source for part in parts):
+                        raise ValueError("같은 원본에 서로 다른 파일이 지정되었습니다.")
+                    total = sum(part.pages for part in parts)
+                    numbers = [n for part in parts for n in
+                               (part.slide_numbers or range(1, part.pages + 1))]
+                    if sorted(numbers) != list(range(1, total + 1)):
+                        raise ValueError("원본 슬라이드가 누락되거나 중복되었습니다.")
                     if source.suffix == ".pdf":
-                        source = work/"pages.pptx"
+                        source = work / "pages.pptx"
                         pdf_deck(item, canvas, source)
-                    pkg.import_deck(source, canvas, work, item.pages)
+                    begin = len(pkg.expected_paths)
+                    pkg.import_deck(source, canvas, work, total)
+                    imported[key] = list(zip(pkg.slide_ids[begin:], pkg.expected_paths[begin:]))
                 except Exception as exc:
                     raise ValueError(f"{item.name} — {exc}") from exc
+
+            ordered = []
+            for item in items:
+                slides = imported[item.source_key or item.key]
+                numbers = item.slide_numbers or range(1, item.pages + 1)
+                ordered.extend(slides[n - 1] for n in numbers)
+            pkg.slide_ids[:] = [node for node, _ in ordered]
+            pkg.expected_paths = [path for _, path in ordered]
             pkg.finish()
         with ZipFile(pending) as final:
             saved, _ = slide_data(final)

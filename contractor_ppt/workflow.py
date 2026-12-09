@@ -10,6 +10,7 @@ from .documents import (
     read_pdf, read_ppt, selected_evidence, workbook_sheets,
 )
 from .merger import Item
+from .ownership import read_work_slides
 
 
 @dataclass
@@ -22,6 +23,7 @@ class Source:
     evidence: object = None
     pages: int = 0
     size: tuple | None = None
+    assignments: tuple = ()
 
 
 def inspect(key, name, kind, path):
@@ -36,12 +38,15 @@ def inspect(key, name, kind, path):
         doc.sheets = workbook_sheets(path)
     elif path.suffix.lower() == ".pdf":
         doc.evidence, doc.pages = read_pdf(path)
+    elif kind == WORK:
+        doc.assignments, doc.size = read_work_slides(path, name)
+        doc.pages = len(doc.assignments)
     else:
         doc.evidence, doc.pages, doc.size = read_ppt(path)
     return doc
 
 
-def prepare(doc, selection=()):
+def prepare_schedule(doc, selection=()):
     path, pages, evidence = doc.path, doc.pages, doc.evidence
     if doc.sheets is not None:
         path = print_workbook(doc.path, doc.sheets, selection, doc.path.parent / "sheets")
@@ -53,6 +58,35 @@ def prepare(doc, selection=()):
     detection = classify(doc.name, doc.kind, evidence)
     item = Item(doc.key, doc.name, detection.company, doc.kind, path, pages, doc.size)
     return item, detection
+
+
+
+def work_items(doc, assignments):
+    if len(assignments) != doc.pages:
+        raise ValueError("원본 PPT 장수와 업체 지정 목록이 다릅니다.")
+    groups = {}
+    for number, (company, kind) in enumerate(assignments, 1):
+        groups.setdefault((company, kind), []).append(number)
+    return [
+        Item(f"{doc.key}:{company}:{kind}", doc.name, company, kind, doc.path,
+             len(numbers), doc.size, tuple(numbers), doc.key)
+        for (company, kind), numbers in groups.items()
+    ]
+
+
+def page_ranges(numbers):
+    if not numbers:
+        return ""
+    ranges = []
+    start = end = numbers[0]
+    for n in numbers[1:]:
+        if n == end + 1:
+            end = n
+            continue
+        ranges.append(str(start) if start == end else f"{start}–{end}")
+        start = end = n
+    ranges.append(str(start) if start == end else f"{start}–{end}")
+    return ", ".join(ranges)
 
 
 def group_key(item):
