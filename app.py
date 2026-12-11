@@ -61,6 +61,7 @@ OUTPUT_PPT_NAME = "TBM_완성본.pptx"
 DAILY_OUTPUT_PPT_NAME = "일일안전회의_완성본.pptx"
 
 # 대량 업로드/고용량 사진 안정화 설정
+TBM_PHOTO_INSET = Cm(0.1)
 TBM_IMAGE_MAX_SIZE = 1200
 TBM_IMAGE_QUALITY = 82
 DAILY_IMAGE_MAX_SIZE = 1400
@@ -535,18 +536,18 @@ def render_bad_photo_storage():
                             st.error("삭제 실패")
 
 
-def photo_frame_jpeg(source, width, height, max_size, quality):
-    """원본 전체를 가운데 놓은, PPT 사진칸과 동일한 비율의 JPEG를 만든다."""
-    if width <= 0 or height <= 0:
-        raise ValueError("사진칸의 크기를 확인해 주세요.")
+def photo_jpeg(source, max_size, quality, *, pad_to=None):
+    """사진 전체를 저장하고, 원본 비율로 표시할 칸에만 여백을 더한다."""
     try:
         with Image.open(source) as original:
             photo = ImageOps.exif_transpose(original)
             photo.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
             w, h = photo.size
-            # 사진은 더 줄이거나 늘이지 않고, 부족한 방향에만 흰 여백을 더한다.
-            frame_w = max(w, round(h * width / height))
-            frame_h = max(h, round(w * height / width))
+            frame_w, frame_h = w, h
+            if pad_to is not None:
+                width, height = pad_to
+                frame_w = max(w, round(h * width / height))
+                frame_h = max(h, round(w * height / width))
             canvas = Image.new("RGB", (frame_w, frame_h), "white")
             offset = ((frame_w - w) // 2, (frame_h - h) // 2)
             if "A" in photo.getbands() or "transparency" in photo.info:
@@ -1132,10 +1133,11 @@ def set_target_text(
         run.font.color.rgb = font_color
 
 
-def add_picture_to_shape(slide, image_path, target_shape, *, max_size=DAILY_IMAGE_MAX_SIZE,
-                         quality=DAILY_IMAGE_QUALITY):
+def add_picture_to_shape(slide, image_path, target_shape):
     width, height = target_shape.width, target_shape.height
-    photo = photo_frame_jpeg(image_path, width, height, max_size, quality)
+    if width <= 0 or height <= 0:
+        raise ValueError("사진칸의 크기를 확인해 주세요.")
+    photo = photo_jpeg(image_path, DAILY_IMAGE_MAX_SIZE, DAILY_IMAGE_QUALITY, pad_to=(width, height))
     return slide.shapes.add_picture(photo, target_shape.left, target_shape.top, width, height)
 
 
@@ -1275,8 +1277,17 @@ def fill_slide_by_placeholders(slide, item: SlideData, strict: bool = True):
             raise ValueError("PHOTO_BOX는 텍스트 상자/도형이어야 합니다.")
         return
 
-    add_picture_to_shape(slide, item.image_path, photo_obj,
-                         max_size=TBM_IMAGE_MAX_SIZE, quality=TBM_IMAGE_QUALITY)
+    inset = TBM_PHOTO_INSET
+    w, h = photo_obj.width - 2 * inset, photo_obj.height - 2 * inset
+    if w <= 0 or h <= 0:
+        raise ValueError("TBM 사진칸이 설정한 여백보다 작습니다.")
+    photo = photo_jpeg(item.image_path, TBM_IMAGE_MAX_SIZE, TBM_IMAGE_QUALITY)
+    # 양식의 빨간 자리표시자를 흰 여백으로 바꾸고, 사진은 안쪽 크기에 맞춘다.
+    photo_obj.fill.solid()
+    photo_obj.fill.fore_color.rgb = RGBColor(255, 255, 255)
+    photo_obj.text_frame.clear()
+    pic = slide.shapes.add_picture(photo, photo_obj.left + inset, photo_obj.top + inset, w, h)
+    photo_obj._element.addnext(pic._element)
 
     set_target_text(ko_target, item.ko, BASE_FONT_SIZE_PT)
     set_target_text(zh_target, item.zh, BASE_FONT_SIZE_PT)
@@ -4119,7 +4130,7 @@ def build_theme_ppt(template, inspection_files, action_files):
                 for i, (upload, slot) in enumerate(zip(page_files, slots), 1):
                     upload.seek(0)
                     try:
-                        jpeg = photo_frame_jpeg(upload, width, height, DAILY_IMAGE_MAX_SIZE, DAILY_IMAGE_QUALITY)
+                        jpeg = photo_jpeg(upload, DAILY_IMAGE_MAX_SIZE, DAILY_IMAGE_QUALITY)
                     finally:
                         upload.seek(0)
                     media_path = f"ppt/media/theme-{uuid.uuid4().hex}.jpeg"
@@ -4153,7 +4164,7 @@ def build_theme_ppt(template, inspection_files, action_files):
 def render_theme_inspection():
     st.markdown("---")
     st.markdown("### 테마점검")
-    result_key = "theme_inspection_full_photo_result"
+    result_key = "theme_inspection_fixed_size_result"
 
     def clear_result():
         st.session_state.pop(result_key, None)

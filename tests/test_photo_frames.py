@@ -34,15 +34,18 @@ class PhotoFrames(unittest.TestCase):
             image.save(path, exif=exif)
             self.photos.append(path)
 
-    def assert_frame(self, pic, box, original):
+    def assert_frame(self, pic, box, original, *, padded=False):
         self.assertEqual((pic.left, pic.top, pic.width, pic.height), box)
         self.assertEqual((pic.crop_left, pic.crop_right, pic.crop_top, pic.crop_bottom, pic.rotation),
                          (0, 0, 0, 0, 0))
         with Image.open(original) as before, Image.open(io.BytesIO(pic.image.blob)) as after:
             photo = ImageOps.exif_transpose(before)
             w, h = photo.size
-            ratio = box[2] / box[3]
-            self.assertEqual(after.size, (max(w, round(h * ratio)), max(h, round(w / ratio))))
+            expected_size = photo.size
+            if padded:
+                ratio = box[2] / box[3]
+                expected_size = max(w, round(h * ratio)), max(h, round(w / ratio))
+            self.assertEqual(after.size, expected_size)
             x, y = (after.width-w)//2, (after.height-h)//2
             for u, v in ((3, 3), (w-4, 3), (3, h-4), (w-4, h-4), (w//2, h//2)):
                 expected, actual = photo.getpixel((u, v)), after.getpixel((x+u, y+v))
@@ -74,7 +77,7 @@ class PhotoFrames(unittest.TestCase):
                     and s.image.ext == "jpg"]
         self.assertEqual(len(pictures), len(expected))
         for pic, (box, path) in zip(pictures, expected):
-            self.assert_frame(pic, box, path)
+            self.assert_frame(pic, box, path, padded=True)
 
     def test_tbm_overflow_uses_blank_template(self):
         template = Presentation(app.TEMPLATE_PPT)
@@ -86,7 +89,13 @@ class PhotoFrames(unittest.TestCase):
             existing = self.pictures(base)
             pics = self.pictures(slide)
             self.assertEqual([p.image.sha1 for p in pics[:-1]], [p.image.sha1 for p in existing])
-            self.assert_frame(pics[-1], self.box(base, app.PHOTO_BOX_TEXT), path)
+            x, y, w, h = self.box(base, app.PHOTO_BOX_TEXT)
+            margin = Cm(0.1)
+            frame = (x + margin, y + margin, w - 2*margin, h - 2*margin)
+            self.assert_frame(pics[-1], frame, path)
+            marker = app.find_text_target(slide, app.PHOTO_BOX_TEXT)[1]
+            self.assertEqual(marker.text, "")
+            self.assertEqual(str(marker.fill.fore_color.rgb), "FFFFFF")
 
     def test_theme_fixed_slots_and_page_continuation(self):
         template = app.find_theme_template()
