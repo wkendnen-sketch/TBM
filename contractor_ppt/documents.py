@@ -20,6 +20,7 @@ from lxml import etree as E
 from openpyxl.utils import get_column_letter, range_boundaries
 import pymupdf as pdf
 
+# 기존 번호와 병합 순서는 고정한다. 신규 업체는 뒤에만 추가한다.
 COMPANIES = (
     "원영건업㈜", "㈜진솔", "청오건설", "㈜우신에이스", "엠에스건설산업㈜", "㈜케이씨씨",
     "주식회사케이씨씨글라스", "서원상협", "대동철강공업㈜", "씨즌텍㈜", "㈜승일실업",
@@ -36,8 +37,11 @@ COMPANIES = (
     "㈜그린환경", "주식회사다래파크텍", "㈜지구레미콘", "㈜이둔",
     "현대에이치티㈜", "㈜동진피앤아이", "에이치디현대일렉트릭 주식회사", "주식회사 그린휀스",
     "㈜케이이씨", "주식회사신화기전", "신우개발주식회사",
+    "㈜동영조경", "㈜우노건설", "대천건축㈜", "동광엔지니어링",
+    "디엠이엔씨㈜", "에스앤제이개발㈜", "제이엠에스건설㈜", "케이티건설㈜",
 )
 ALIASES = {
+    '㈜에이치애비뉴앤컴퍼니': ('에이치애비뉴',),
     '원영건업㈜': ('원영',),
     '청오건설': ('청오', '청오방수'),
     '㈜우신에이스': ('우신',),
@@ -138,7 +142,8 @@ def named_companies(value):
     short = "".join(CORPORATE.sub("", text).split())
     if (not re.fullmatch(r"[가-힣A-Za-z0-9][가-힣A-Za-z0-9&.·-]{1,39}", short)
             or not re.search(r"[가-힣A-Za-z]", short) or short in NON_NAMES
-            or re.fullmatch(r"[0-9.~-]+(?:년|월|일|주차|주간|차|차수)(?:[0-9.~-]+(?:월|일|주차))?", short)
+            or re.fullmatch(r"[0-9.~-]+(?:년|월|일|주차|주간|차|차수)(?:[0-9.~-]+(?:월|일|주차))?(?:예정|계획|실적)?", short)
+            or re.fullmatch(r"(?:현대(?:ENG|엔지니어링)?|HS)?오산(?:더클래스)?(?:신축공사)?", short, re.I)
             or re.search(r"공정표|평가서|작업자료|일일안전회의|확인필요|업체명|협력사명", short)):
         return set()
     return {short.upper()}

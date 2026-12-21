@@ -323,8 +323,8 @@ class Package:
         detector = ReportColors(archive) if has_green_theme(archive) else None
         if not self.expected_fills and detector is None:
             return
-        filenames = (item.name for item in items for _ in range(item.pages))
-        for number, (part, name) in enumerate(zip(slides, filenames), 1):
+        owners = (item for item in items for _ in range(item.pages))
+        for number, (part, item) in enumerate(zip(slides, owners), 1):
             expected = self.expected_fills.get(part)
             slide = xml(archive.read(part))
             if expected is not None:
@@ -332,7 +332,7 @@ class Package:
             else:
                 ok = detector is None or not detector.changes(part, slide)
             if not ok:
-                raise ValueError(f"{name} — 통합 {number}장의 위험성평가서 표 색상 검증에 실패했습니다.")
+                raise SourceMergeError(item, f"통합 {number}장의 위험성평가서 표 색상 검증에 실패했습니다.")
 
     def finish(self):
         overrides = {"ppt/presentation.xml": self.p, rel_path("ppt/presentation.xml"): self.r,
@@ -347,6 +347,25 @@ class Package:
         for entry in self.original.infolist():
             data = xml_bytes(overrides[entry.filename]) if entry.filename in overrides else self.original.read(entry)
             self.out.writestr(entry, data)
+
+class SourceMergeError(ValueError):
+    def __init__(self, item, reason):
+        self.key = item.source_key or item.key
+        self.reason = str(reason) or "원본을 병합할 수 없습니다."
+        super().__init__(f"{item.name} — {self.reason}")
+
+
+def merge_available(items, dest):
+    """원본 단위 실패만 격리하고, 임시 패키지를 새로 만들어 장수와 순서를 재검증한다."""
+    failed = {}
+    while items:
+        try:
+            return merge(items, dest), failed
+        except SourceMergeError as exc:
+            failed[exc.key] = exc.reason
+            items = [i for i in items if (i.source_key or i.key) != exc.key]
+    return 0, failed
+
 
 def merge(items, dest):
     dest = Path(dest).resolve()
@@ -389,7 +408,7 @@ def merge(items, dest):
                     pkg.import_deck(source, canvas, work, total)
                     imported[key] = list(zip(pkg.slide_ids[begin:], pkg.expected_paths[begin:]))
                 except Exception as exc:
-                    raise ValueError(f"{item.name} — {exc}") from exc
+                    raise SourceMergeError(item, exc) from exc
 
             ordered = []
             for item in items:

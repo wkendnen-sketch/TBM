@@ -10,10 +10,10 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from .documents import COMPANIES, SCHEDULE, WORK, company_label
-from .merger import Item, merge
+from .merger import merge_available
 from .workflow import arrange, group_key, inspect, message, page_ranges, prepare_schedule, work_items
 
-UNKNOWN = "업체 확인 필요"
+UNKNOWN = "업체 미확인 · 맨 뒤"
 
 
 def file_identity(upload, kind, occurrences, state):
@@ -84,7 +84,7 @@ def assigned_work(doc):
         rows[0]["자료 구분"] = st.selectbox("자료 구분", [WORK, SCHEDULE],
             index=int(automatic[0].kind == SCHEDULE), key="contractor_kind-" + doc.key)
         if automatic[0].company is None:
-            st.warning(automatic[0].reason)
+            st.caption(automatic[0].reason)
     rows = sorted(rows, key=lambda row: row["원본 장"])
     if [r["원본 장"] for r in rows] != list(range(1, doc.pages + 1)):
         raise ValueError("원본 장 번호가 누락되거나 중복되었습니다.")
@@ -122,10 +122,10 @@ def render_controls():
     schedules = right.file_uploader("업체별 공정표", type=["pdf", "xls", "xlsx", "ppt", "pptx"],
                                     accept_multiple_files=True, key="contractor_schedules")
     state = st.session_state.setdefault("contractor_merge_state", {})
-    if state.get("plan_version") != 5:
+    if state.get("plan_version") != 6:
         for obsolete in ("sources", "prepared", "orders", "result"):
             state.pop(obsolete, None)
-        state["plan_version"] = 5
+        state["plan_version"] = 6
     if "workspace" not in state:
         state["workspace"] = tempfile.TemporaryDirectory(prefix="meeting-")
     root = Path(state["workspace"].name)
@@ -166,7 +166,7 @@ def render_controls():
             if doc.assignments:
                 with sheet_controls.expander(
                     f"{file.name} · 슬라이드별 업체 지정",
-                    expanded=any(a.company is None for a in doc.assignments),
+                    expanded=False,
                 ):
                     items.extend(assigned_work(doc))
                 continue
@@ -187,11 +187,11 @@ def render_controls():
             detections[key] = detection
         except Exception as exc:
             errors[key] = message(exc)
-            items.append(Item(key, file.name, None, kind, root, 0))
+
 
     corrected = [item for item in items if item.key not in detections]
     if detections:
-        with st.expander("공정표 업체 지정", expanded=any(d.company is None for d in detections.values())):
+        with st.expander("공정표 업체 지정", expanded=False):
             for item in items:
                 detection = detections.get(item.key)
                 if detection is None:
@@ -204,35 +204,18 @@ def render_controls():
                 )
                 if choice == UNKNOWN:
                     candidates = " / ".join(company_label(i) for i in detection.candidates)
-                    st.warning(" ".join(filter(None, (detection.reason, candidates))) or UNKNOWN)
+                    st.caption(" ".join(filter(None, (detection.reason, candidates))) or UNKNOWN)
                 corrected.append(replace(item, company=selected_company(choice)))
     ordered = arrange(corrected, orders)
-    rows = []
-    position = 1
-    ready = all(f.company is not None and f.pages > 0 for f in ordered) and not errors
-    for item in ordered:
-        span = "—"
-        if ready:
-            end = position + item.pages - 1
-            span = str(position) if end == position else f"{position}–{end}"
-            position = end + 1
-        rows.append({"업체명": company_label(item.company) or UNKNOWN,
-                     "자료 구분": item.kind, "파일명": item.name,
-                     "원본 장": page_ranges(item.slide_numbers) or "전체",
-                     "예상 슬라이드 수": item.pages or None, "배치 페이지": span})
-    with preview:
-        st.dataframe(rows, hide_index=True, use_container_width=True)
-
     groups = {}
     for item in ordered:
-        if item.company is not None:
-            groups.setdefault(group_key(item), []).append(item)
+        groups.setdefault(group_key(item), []).append(item)
     if any(len(group) > 1 for group in groups.values()):
         with st.expander("파일 순서 변경"):
             for group, members in groups.items():
                 if len(members) < 2:
                     continue
-                st.write(f"{company_label(group[0])} · {members[0].kind}")
+                st.write(f"{company_label(group[0]) or UNKNOWN} · {members[0].kind}")
                 keys = [f.key for f in members]
                 for i, f in enumerate(members):
                     label, up, down = st.columns([6, 1, 1])
@@ -241,27 +224,56 @@ def render_controls():
                         move_item(orders, group, keys, i, -1)
                     if down.button("아래로", key="contractor_down-" + f.key, disabled=i == len(keys) - 1):
                         move_item(orders, group, keys, i, 1)
-    for key, error in errors.items():
-        st.error(f"{inputs[key][0].name} — {error}")
 
     signature = tuple((i.key, i.company, selections.get(i.key), i.pages, i.slide_numbers) for i in ordered)
+    signature = (signature, tuple(errors.items()))
     path = root / "meeting.pptx"
     if state.get("result", (None,))[0] != signature:
         state.pop("result", None)
         path.unlink(missing_ok=True)
-    if st.button("PPT 생성", key="contractor_generate", type="primary", disabled=not ready):
+    if st.button("PPT 생성", key="contractor_generate", type="primary", disabled=not ordered):
         state.pop("result", None)
         path.unlink(missing_ok=True)
         try:
             with st.spinner("PPT 생성 중…"):
-                count = merge(ordered, path)
+                count, failed = merge_available(ordered, path)
                 day = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y%m%d")
-                state["result"] = (signature, count, day)
+                state["result"] = (signature, count, day, failed)
         except Exception as exc:
             st.error(f"PPT 생성 실패 — {message(exc)}")
-    if ready and state.get("result") and path.is_file():
-        _, count, day = state["result"]
-        st.success(f"업체 {len(set(i.company for i in ordered))}개 · 반영한 파일 {len(inputs)}개 · 최종 슬라이드 {count}장")
+    result = state.get("result")
+    failed = result[3] if result else {}
+    for key, error in {**errors, **failed}.items():
+        st.warning(f"미반영 · {inputs[key][0].name} — {error}")
+    included = [i for i in ordered if (i.source_key or i.key) not in failed]
+    if not included:
+        st.error("반영할 수 있는 자료가 없습니다.")
+        return
+    rows = []
+    position = 1
+    for item in included:
+        end = position + item.pages - 1
+        span = str(position) if end == position else f"{position}–{end}"
+        position = end + 1
+        rows.append({"업체명": company_label(item.company) or UNKNOWN,
+                     "자료 구분": item.kind, "파일명": item.name,
+                     "원본 장": page_ranges(item.slide_numbers) or "전체",
+                     "예상 슬라이드 수": item.pages or None, "배치 페이지": span})
+    with preview:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+
+    if result and path.is_file():
+        _, count, day, _ = result
+        companies = {i.company for i in included if i.company is not None}
+        files = {i.source_key or i.key for i in included}
+        unknown = sum(i.pages for i in included if i.company is None)
+        summary = f"업체 {len(companies)}개 · 반영한 파일 {len(files)}개 · 최종 슬라이드 {count}장"
+        if unknown:
+            summary += f" · 업체 미확인 {unknown}장 포함"
+        if errors or failed:
+            st.warning(f"일부 반영 · {summary}")
+        else:
+            st.success(summary)
         with path.open("rb") as data:
             st.download_button("통합 PPT 다운로드", data=data, key="contractor_download",
                                file_name=f"일일안전회의_업체별통합_{day}.pptx",
