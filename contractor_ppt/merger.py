@@ -19,7 +19,8 @@ import pymupdf as pdf
 from PIL import Image
 from pptx import Presentation
 
-from .documents import (Company, P, A, R, CT, PKG, NS, RID, convert, xml, xml_bytes, slide_data,
+from .work_fonts import preserve_work_fonts
+from .documents import (WORK, Company, P, A, R, CT, PKG, NS, RID, convert, xml, xml_bytes, slide_data,
                        rel_path, resolve, PDF_LOCK)
 from .report_colors import (ReportColors, apply_report_fills, expected_report_fills,
                             has_green_theme, saved_fills_match)
@@ -192,21 +193,21 @@ class Package:
         self.master_id += 1
         return str(self.master_id)
 
-    def import_deck(self, path, canvas, work, expected):
+    def import_deck(self, path, canvas, work, expected, work_material=False):
         with ZipFile(path) as src:
             slides, size = slide_data(src)
             if len(slides) != expected:
                 raise ValueError("예상 슬라이드 수가 원본과 다릅니다.")
             if size == canvas:
-                self.copy_graph(src, slides, size, canvas, None)
+                self.copy_graph(src, slides, size, canvas, None, work_material)
                 return
             backgrounds = slide_backgrounds(path, work)
             with PDF_LOCK, pdf.open(backgrounds) as bg:
                 if len(bg) != len(slides):
                     raise ValueError("혼합 비율의 원본 배경 페이지 수가 일치하지 않습니다.")
-                self.copy_graph(src, slides, size, canvas, bg)
+                self.copy_graph(src, slides, size, canvas, bg, work_material)
 
-    def copy_graph(self, src, slides, size, canvas, bg):
+    def copy_graph(self, src, slides, size, canvas, bg, work_material):
         report_colors = ReportColors(src) if has_green_theme(src) else None
         manifest = xml(src.read("[Content_Types].xml"))
         from urllib.parse import unquote
@@ -284,6 +285,8 @@ class Package:
             role = mime.split(".")[-1]
             if role in ("slideMaster+xml", "slideLayout+xml", "slide+xml", "notesMaster+xml"):
                 root = xml(src.read(old))
+                if work_material and role == "slide+xml":
+                    preserve_work_fonts(root)
                 if role == "slide+xml" and report_colors is not None:
                     changes = report_colors.changes(old, root)
                     if changes:
@@ -409,7 +412,9 @@ def merge(items, dest):
                         source = work / "pages.pptx"
                         pdf_deck(item, canvas, source)
                     begin = len(pkg.expected_paths)
-                    pkg.import_deck(source, canvas, work, total)
+                    # 1번에 올린 혼합 PPT에는 공정표로 분류된 장도 있다.
+                    work_material = any(part.kind == WORK or part.slide_numbers for part in parts)
+                    pkg.import_deck(source, canvas, work, total, work_material)
                     imported[key] = list(zip(pkg.slide_ids[begin:], pkg.expected_paths[begin:]))
                 except Exception as exc:
                     raise SourceMergeError(item, exc) from exc
