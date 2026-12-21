@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from .documents import COMPANIES, SCHEDULE, WORK, company_label
-from .merger import merge_available
+from .merger import canvas_for, merge_available
+from .photo_sheet import PHOTO, photo_sheet, prepare_photo
 from .workflow import arrange, group_key, inspect, message, page_ranges, prepare_schedule, work_items
 
 UNKNOWN = "업체 미확인 · 맨 뒤"
@@ -121,17 +122,21 @@ def render_controls():
                               accept_multiple_files=True, key="contractor_work")
     schedules = right.file_uploader("업체별 공정표", type=["pdf", "xls", "xlsx", "ppt", "pptx"],
                                     accept_multiple_files=True, key="contractor_schedules")
+    photos = st.file_uploader(
+        PHOTO, type=["jpg", "jpeg", "png", "webp", "heic", "heif", "mpo", "bmp", "tif", "tiff"],
+        accept_multiple_files=True, key="contractor_photos",
+    )
     state = st.session_state.setdefault("contractor_merge_state", {})
-    if state.get("plan_version") != 6:
+    if state.get("plan_version") != 7:
         for obsolete in ("sources", "prepared", "orders", "result"):
             state.pop(obsolete, None)
-        state["plan_version"] = 6
+        state["plan_version"] = 7
     if "workspace" not in state:
         state["workspace"] = tempfile.TemporaryDirectory(prefix="meeting-")
     root = Path(state["workspace"].name)
     inputs = {}
     occurrences = {}
-    for kind, files in ((WORK, work), (SCHEDULE, schedules)):
+    for kind, files in ((WORK, work), (SCHEDULE, schedules), (PHOTO, photos)):
         for file in files:
             inputs[file_identity(file, kind, occurrences, state)] = (file, kind)
     cache = state.setdefault("sources", {})
@@ -149,6 +154,9 @@ def render_controls():
     live_uploads = {(kind, file.file_id) for file, kind in inputs.values()}
     for token in set(state.get("identities", {})) - live_uploads:
         del state["identities"][token]
+    if not photos:
+        state.pop("sheet_cache", None)
+        (root / "photos.pptx").unlink(missing_ok=True)
     if not inputs:
         state.pop("result", None)
         (root / "meeting.pptx").unlink(missing_ok=True)
@@ -158,8 +166,14 @@ def render_controls():
     sheet_controls = st.container()
     preview = st.container()
     items, detections, errors, selections = [], {}, {}, {}
+    pictures = {}
     for key, (file, kind) in inputs.items():
         try:
+            if kind == PHOTO:
+                if key not in cache:
+                    cache[key] = prepare_photo(file, root / key / "image.bin")
+                pictures[key] = (file.name, cache[key])
+                continue
             if key not in cache:
                 cache[key] = load_source(root, key, file, kind)
             doc = cache[key]
@@ -226,7 +240,17 @@ def render_controls():
                         move_item(orders, group, keys, i, 1)
 
     signature = tuple((i.key, i.company, selections.get(i.key), i.pages, i.slide_numbers) for i in ordered)
-    signature = (signature, tuple(errors.items()))
+    if pictures:
+        sheet_key = (tuple(pictures), canvas_for(ordered))
+        try:
+            if state.get("sheet_cache", (None,))[0] != sheet_key:
+                state.pop("sheet_cache", None)
+                sheet = photo_sheet(ordered, list(pictures.values()), root / "photos.pptx")
+                state["sheet_cache"] = (sheet_key, sheet)
+            ordered.append(state["sheet_cache"][1])
+        except Exception as exc:
+            errors["photos"] = message(exc)
+    signature = (signature, tuple(pictures), tuple(errors.items()))
     path = root / "meeting.pptx"
     if state.get("result", (None,))[0] != signature:
         state.pop("result", None)
@@ -244,7 +268,8 @@ def render_controls():
     result = state.get("result")
     failed = result[3] if result else {}
     for key, error in {**errors, **failed}.items():
-        st.warning(f"미반영 · {inputs[key][0].name} — {error}")
+        name = PHOTO if key == "photos" else inputs[key][0].name
+        st.warning(f"미반영 · {name} — {error}")
     included = [i for i in ordered if (i.source_key or i.key) not in failed]
     if not included:
         st.error("반영할 수 있는 자료가 없습니다.")
@@ -255,7 +280,7 @@ def render_controls():
         end = position + item.pages - 1
         span = str(position) if end == position else f"{position}–{end}"
         position = end + 1
-        rows.append({"업체명": company_label(item.company) or UNKNOWN,
+        rows.append({"업체명": "—" if item.kind == PHOTO else company_label(item.company) or UNKNOWN,
                      "자료 구분": item.kind, "파일명": item.name,
                      "원본 장": page_ranges(item.slide_numbers) or "전체",
                      "예상 슬라이드 수": item.pages or None, "배치 페이지": span})
@@ -265,8 +290,10 @@ def render_controls():
     if result and path.is_file():
         _, count, day, _ = result
         companies = {i.company for i in included if i.company is not None}
-        files = {i.source_key or i.key for i in included}
-        unknown = sum(i.pages for i in included if i.company is None)
+        files = {i.source_key or i.key for i in included if i.kind != PHOTO}
+        if any(i.kind == PHOTO for i in included):
+            files.update(pictures)
+        unknown = sum(i.pages for i in included if i.company is None and i.kind != PHOTO)
         summary = f"업체 {len(companies)}개 · 반영한 파일 {len(files)}개 · 최종 슬라이드 {count}장"
         if unknown:
             summary += f" · 업체 미확인 {unknown}장 포함"

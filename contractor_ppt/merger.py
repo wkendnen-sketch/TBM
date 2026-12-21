@@ -367,12 +367,16 @@ def merge_available(items, dest):
     return 0, failed
 
 
+def canvas_for(items):
+    dims = [item.size for item in items if item.size]
+    return (max(s[0] for s in dims), max(s[1] for s in dims)) if dims else (12192000, 6858000)
+
+
 def merge(items, dest):
     dest = Path(dest).resolve()
     if not items:
         raise ValueError("병합할 파일이 없습니다.")
-    dims = [item.size for item in items if item.size]
-    canvas = (max(s[0] for s in dims), max(s[1] for s in dims)) if dims else (12192000, 6858000)
+    canvas = canvas_for(items)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         temp = Path(tmp)
         seed = Presentation()
