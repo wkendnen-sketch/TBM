@@ -303,5 +303,5 @@ def render_controls():
             st.success(summary)
         with path.open("rb") as data:
             st.download_button("통합 PPT 다운로드", data=data, key="contractor_download",
-                               file_name=f"일일안전회의_업체별통합_{day}.pptx",
+                               file_name=f"{day}_일일안전회의_업체별통합.pptx",
                                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")

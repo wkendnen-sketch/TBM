@@ -8,6 +8,7 @@ import base64
 import hashlib
 import shutil
 import threading
+from file_names import KST, dated_name, save_dated
 import zipfile
 import gc
 import tempfile
@@ -249,10 +250,8 @@ def render_app_title():
     )
 
 
-def safe_filename(filename: str) -> str:
-    name = os.path.basename(filename)
-    name = re.sub(r"[^a-zA-Z0-9가-힣._ -]", "_", name)
-    return name[:120]
+def bad_photo_files():
+    return [name for name in os.listdir(BAD_PHOTO_DIR) if not name.startswith(".pending-")]
 
 
 def format_size(size_bytes: int) -> str:
@@ -271,7 +270,7 @@ def cleanup_old_bad_photo_files():
     ensure_bad_photo_dir()
     now = time.time()
 
-    for name in os.listdir(BAD_PHOTO_DIR):
+    for name in bad_photo_files():
         path = os.path.join(BAD_PHOTO_DIR, name)
         if os.path.isfile(path):
             if now - os.path.getmtime(path) > BAD_PHOTO_EXPIRE_SECONDS:
@@ -285,7 +284,7 @@ def get_bad_photo_size() -> int:
     ensure_bad_photo_dir()
     total = 0
 
-    for name in os.listdir(BAD_PHOTO_DIR):
+    for name in bad_photo_files():
         path = os.path.join(BAD_PHOTO_DIR, name)
         if os.path.isfile(path):
             total += os.path.getsize(path)
@@ -294,63 +293,26 @@ def get_bad_photo_size() -> int:
 
 
 def save_bad_photo_file(uploaded_file) -> Tuple[str, bool]:
-    """부적합사진 저장. 같은 이름/용량 파일은 중복 저장하지 않는다.
-
-    Returns:
-        (저장 경로, 새로 저장했는지 여부)
-    """
     ensure_bad_photo_dir()
-
-    file_bytes = uploaded_file.getvalue()
-    file_size = len(file_bytes)
-    original_filename = safe_filename(uploaded_file.name)
-
-    for existing_name in os.listdir(BAD_PHOTO_DIR):
-        if existing_name.endswith(original_filename):
-            existing_path = os.path.join(BAD_PHOTO_DIR, existing_name)
-            if os.path.isfile(existing_path) and os.path.getsize(existing_path) == file_size:
-                return existing_path, False
-
-    current_size = get_bad_photo_size()
-
-    if current_size + file_size > BAD_PHOTO_LIMIT_BYTES:
+    data = uploaded_file.getvalue()
+    current = get_bad_photo_size()
+    try:
+        return save_dated(BAD_PHOTO_DIR, uploaded_file.name, data, BAD_PHOTO_LIMIT_BYTES - current)
+    except OverflowError:
         raise ValueError(
-            f"부적합사진 용량 초과: 현재 {format_size(current_size)} / "
-            f"추가 {format_size(file_size)} / 최대 {BAD_PHOTO_LIMIT_MB}MB"
-        )
-
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    save_name = f"{timestamp}_{original_filename}"
-    save_path = os.path.join(BAD_PHOTO_DIR, save_name)
-
-    with open(save_path, "wb") as f:
-        f.write(file_bytes)
-
-    return save_path, True
+            f"부적합사진 용량 초과: 현재 {format_size(current)} / "
+            f"추가 {format_size(len(data))} / 최대 {BAD_PHOTO_LIMIT_MB}MB"
+        ) from None
 
 
 def save_generated_ppt_to_bad_photo_storage(ppt_bytes: io.BytesIO, filename: str):
     ensure_bad_photo_dir()
-
     ppt_bytes.seek(0)
-    data = ppt_bytes.getvalue()
-    file_size = len(data)
-
-    current_size = get_bad_photo_size()
-
-    if current_size + file_size > BAD_PHOTO_LIMIT_BYTES:
-        ppt_bytes.seek(0)
+    try:
+        save_dated(BAD_PHOTO_DIR, filename, ppt_bytes.getvalue(),
+                   BAD_PHOTO_LIMIT_BYTES - get_bad_photo_size(), deduplicate=False)
+    except OverflowError:
         return False
-
-    safe_name = safe_filename(filename)
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    save_name = f"{timestamp}_{safe_name}"
-    save_path = os.path.join(BAD_PHOTO_DIR, save_name)
-
-    with open(save_path, "wb") as f:
-        f.write(data)
-
-    ppt_bytes.seek(0)
     return True
 
 
@@ -360,7 +322,7 @@ def make_bad_photo_zip():
     zip_buffer = io.BytesIO()
 
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-        for name in sorted(os.listdir(BAD_PHOTO_DIR)):
+        for name in sorted(bad_photo_files()):
             path = os.path.join(BAD_PHOTO_DIR, name)
             if os.path.isfile(path):
                 zip_file.write(path, arcname=name)
@@ -373,7 +335,7 @@ def delete_all_bad_photo_files():
     ensure_bad_photo_dir()
     deleted_count = 0
 
-    for name in os.listdir(BAD_PHOTO_DIR):
+    for name in bad_photo_files():
         path = os.path.join(BAD_PHOTO_DIR, name)
         if os.path.isfile(path):
             try:
@@ -429,11 +391,12 @@ def render_bad_photo_storage():
     files = []
     ensure_bad_photo_dir()
 
-    for name in sorted(os.listdir(BAD_PHOTO_DIR), reverse=True):
+    for name in bad_photo_files():
         path = os.path.join(BAD_PHOTO_DIR, name)
         if os.path.isfile(path):
             files.append((name, path))
 
+    files.sort(key=lambda pair: os.path.getmtime(pair[1]), reverse=True)
     col_title, col_zip, col_delete = st.columns([5.2, 0.9, 0.9])
 
     with col_title:
@@ -459,7 +422,7 @@ def render_bad_photo_storage():
             st.download_button(
                 "ZIP",
                 data=make_bad_photo_zip(),
-                file_name="부적합사진_전체.zip",
+                file_name=dated_name("부적합사진_전체.zip"),
                 mime="application/zip",
                 use_container_width=True,
                 key="bad_photo_download_all_zip"
@@ -1613,7 +1576,7 @@ def render_tbm_input_area():
         st.download_button(
             "PPT 다운로드",
             ppt,
-            file_name=OUTPUT_PPT_NAME,
+            file_name=dated_name(OUTPUT_PPT_NAME),
             mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             key="main_download_btn"
         )
@@ -1843,7 +1806,7 @@ def render_daily_safety_meeting():
             st.download_button(
                 "일일안전회의 PPT 다운로드",
                 ppt,
-                file_name=DAILY_OUTPUT_PPT_NAME,
+                file_name=dated_name(DAILY_OUTPUT_PPT_NAME),
                 mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 key="daily_download_btn",
                 use_container_width=True
@@ -3080,15 +3043,15 @@ def create_heat_batch_snapshot(new_file_infos: List[dict], new_entries: List[dic
             if batch.get("batch_signature") == batch_signature:
                 return batch
 
-        now = datetime.now()
+        now = datetime.now(KST)
         stamp = now.strftime("%Y%m%d_%H%M%S")
         batch_id = f"{stamp}_{batch_signature[:8]}"
-        filename = f"체감온도측정_누적대장_{stamp}.xlsx"
+        filename = dated_name("체감온도측정_누적대장.xlsx", day=stamp[:8])
         snapshot_path = os.path.join(HEAT_EXPORT_HISTORY_DIR, filename)
 
         suffix = 2
         while os.path.exists(snapshot_path):
-            filename = f"체감온도측정_누적대장_{stamp}_{suffix}.xlsx"
+            filename = dated_name("체감온도측정_누적대장.xlsx", suffix, stamp[:8])
             snapshot_path = os.path.join(HEAT_EXPORT_HISTORY_DIR, filename)
             suffix += 1
 
@@ -3563,7 +3526,7 @@ def render_heat_index_log():
                         st.download_button(
                             "현재 누적 대장 엑셀 다운로드",
                             data=duplicate_master_bytes,
-                            file_name=f"체감온도측정_전체누적대장_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                            file_name=dated_name("체감온도측정_전체누적대장.xlsx"),
                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             key=f"heat_duplicate_master_download_{file_hash}",
                         )
@@ -3661,13 +3624,12 @@ def render_heat_index_log():
         wb = openpyxl.load_workbook(HEAT_LOG_FILE)
         st.caption(f"저장된 일자별 기록 시트: {', '.join(wb.sheetnames)}")
 
-        today_str = datetime.now().strftime("%Y%m%d")
         with open(HEAT_LOG_FILE, "rb") as f:
             master_bytes = f.read()
         st.download_button(
             "전체 누적 대장 엑셀 다운로드",
             data=master_bytes,
-            file_name=f"체감온도측정_전체누적대장_{today_str}.xlsx",
+            file_name=dated_name("체감온도측정_전체누적대장.xlsx"),
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="heat_log_download_btn"
         )
@@ -3753,12 +3715,18 @@ send('streamlit:componentReady',{apiVersion:1});
 </script></body></html>'''
 
 
+def is_capture_image(name):
+    return (name.startswith("capture_") and name.endswith(".png")) or bool(
+        re.fullmatch(r"[0-9]{8}_capture(?: \([0-9]+\))?\.png", name)
+    )
+
+
 def cleanup_expired_capture_images():
     """앱에 접속하거나 Streamlit 재실행 시 24시간이 지난 PNG를 정리한다."""
     os.makedirs(CAPTURE_IMAGE_DIR, exist_ok=True)
     now = time.time()
     for name in os.listdir(CAPTURE_IMAGE_DIR):
-        if not name.startswith("capture_") or not name.endswith(".png"):
+        if not is_capture_image(name):
             continue
         path = os.path.join(CAPTURE_IMAGE_DIR, name)
         try:
@@ -3772,7 +3740,7 @@ def list_capture_images():
     cleanup_expired_capture_images()
     files = []
     for name in os.listdir(CAPTURE_IMAGE_DIR):
-        if not (name.startswith("capture_") and name.endswith(".png")):
+        if not is_capture_image(name):
             continue
         path = os.path.join(CAPTURE_IMAGE_DIR, name)
         try:
@@ -3820,30 +3788,22 @@ def save_pasted_capture_image(event):
 
     if len(png_bytes) > CAPTURE_IMAGE_MAX_SINGLE_BYTES:
         raise ValueError("PNG 변환 후 용량이 10MB를 초과했습니다.")
-    digest = hashlib.sha256(png_bytes).hexdigest()[:14]
     existing = list_capture_images()
-    # 같은 캡처를 여러 번 붙여넣어도 중복 저장하지 않는다.
     for name, path, size, _ in existing:
-        if name.endswith(f"_{digest}.png") and size == len(png_bytes):
-            return name, False
-
+        if size == len(png_bytes):
+            try:
+                with open(path, "rb") as f:
+                    if f.read() == png_bytes:
+                        return name, False
+            except FileNotFoundError:
+                continue
     total = sum(size for _, _, size, _ in existing)
-    if total + len(png_bytes) > CAPTURE_IMAGE_MAX_TOTAL_BYTES:
-        raise ValueError("임시보관함 총 용량 200MB를 초과했습니다. 기존 사진을 삭제해주세요.")
-
-    stamp = datetime.now(tz=timezone(timedelta(hours=9))).strftime("%Y%m%d_%H%M%S_%f")[:-3]
-    filename = f"capture_{stamp}_{digest}.png"
-    dest = os.path.join(CAPTURE_IMAGE_DIR, filename)
-    # 도중에 중단되어도 손상된 PNG가 보이지 않도록 임시파일을 먼저 작성
-    tmp = dest + ".tmp"
     try:
-        with open(tmp, "wb") as f:
-            f.write(png_bytes)
-        os.replace(tmp, dest)
-    finally:
-        if os.path.isfile(tmp):
-            os.remove(tmp)
-    return filename, True
+        path, created = save_dated(CAPTURE_IMAGE_DIR, "capture.png", png_bytes,
+                                   CAPTURE_IMAGE_MAX_TOTAL_BYTES - total)
+    except OverflowError:
+        raise ValueError("임시보관함 총 용량 200MB를 초과했습니다. 기존 사진을 삭제해주세요.") from None
+    return os.path.basename(path), created
 
 
 def get_capture_paste_component():
@@ -3933,7 +3893,7 @@ def render_capture_image_storage():
         st.download_button(
             "전체 ZIP 다운로드",
             data=make_capture_zip(files),
-            file_name="임시보관함_전체.zip",
+            file_name=dated_name("임시보관함_전체.zip"),
             mime="application/zip",
             key="capture_download_zip",
             use_container_width=True,
@@ -4187,7 +4147,7 @@ def render_theme_inspection():
             st.error(str(exc))
     if result_key in st.session_state:
         st.download_button(
-            "테마점검 PPT 다운로드", st.session_state[result_key], file_name="테마점검_사진대지.pptx",
+            "테마점검 PPT 다운로드", st.session_state[result_key], file_name=dated_name("테마점검_사진대지.pptx"),
             mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             key="theme_inspection_download", use_container_width=True,
         )
