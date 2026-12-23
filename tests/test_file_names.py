@@ -4,7 +4,7 @@ from unittest import TestCase
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from file_names import dated_name, save_dated, KST
+from file_names import dated_name, save_dated, KST, tbm_name
 
 
 class FileNames(TestCase):
@@ -36,3 +36,17 @@ class FileNames(TestCase):
         self.assertNotIn("/", name)
         self.assertLessEqual(len(name.encode()), 255)
         self.assertTrue(name.endswith(" (2).xlsx"))
+
+    def test_tbm_filename(self):
+        with patch("file_names.datetime") as clock:
+            for h, m, expected in [(0, 0, "오전"), (7, 59, "오전"), (8, 0, "오후"),
+                                   (12, 59, "오후"), (13, 0, "오후"), (13, 1, "오전"), (23, 59, "오전")]:
+                clock.now.return_value = datetime(2026, 12, 24, h, m, 59, tzinfo=KST)
+                name = tbm_name()
+                clock.now.assert_called_with(KST)
+                self.assertEqual(name, f"26.12.24 조회자료({expected}).pptx")
+        with TemporaryDirectory() as folder:
+            for suffix in ("", " (2)"):
+                path, created = save_dated(folder, name, b"pptx", 100, deduplicate=False, already_dated=True)
+                self.assertTrue(created)
+                self.assertEqual(Path(path).name, f"26.12.24 조회자료(오전){suffix}.pptx")

@@ -8,14 +8,20 @@ import tempfile
 KST = timezone(timedelta(hours=9))
 
 
-def dated_name(filename, number=1, day=None):
+def tbm_name():
+    now = datetime.now(KST)
+    period = "오후" if 8 * 60 <= now.hour * 60 + now.minute <= 13 * 60 else "오전"
+    return f"{now:%y.%m.%d} 조회자료({period}).pptx"
+
+
+def dated_name(filename, number=1, day=None, *, already_dated=False):
     day = day or datetime.now(KST).strftime("%Y%m%d")
     name = str(filename).replace(chr(92), "/").rsplit("/", 1)[-1]
     name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).rstrip(" .") or "파일"
     name = name.removeprefix(day + "_")
     stem, ext = os.path.splitext(name)
     suffix = f" ({number})" if number > 1 else ""
-    prefix = day + "_"
+    prefix = "" if already_dated else day + "_"
     budget = 255 - len((prefix + suffix + ext).encode("utf-8"))
     if budget < 4:
         raise ValueError("파일 확장자가 너무 깁니다.")
@@ -23,13 +29,13 @@ def dated_name(filename, number=1, day=None):
     return prefix + stem + suffix + ext
 
 
-def save_dated(directory, filename, data, remaining, *, deduplicate=True):
+def save_dated(directory, filename, data, remaining, *, deduplicate=True, already_dated=False):
     """Linux에서 완성된 파일만 공개하고 동시 저장 시 기존 파일을 덮어쓰지 않는다."""
     directory = Path(directory)
     day = datetime.now(KST).strftime("%Y%m%d")
     number = 1
     while True:
-        path = directory / dated_name(filename, number, day)
+        path = directory / dated_name(filename, number, day, already_dated=already_dated)
         if path.exists():
             try:
                 if deduplicate and path.is_file() and path.stat().st_size == len(data):

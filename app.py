@@ -8,7 +8,7 @@ import base64
 import hashlib
 import shutil
 import threading
-from file_names import KST, dated_name, save_dated
+from file_names import KST, dated_name, save_dated, tbm_name
 import zipfile
 import gc
 import tempfile
@@ -58,7 +58,6 @@ SHARED_NOTICE_META_FILE = os.path.join(BASE_DIR, "shared_notice_meta.json")
 OPENAI_MODEL = "gpt-6-luna"
 
 BASE_FONT_SIZE_PT = 35
-OUTPUT_PPT_NAME = "TBM_완성본.pptx"
 DAILY_OUTPUT_PPT_NAME = "일일안전회의_완성본.pptx"
 
 # 대량 업로드/고용량 사진 안정화 설정
@@ -305,12 +304,12 @@ def save_bad_photo_file(uploaded_file) -> Tuple[str, bool]:
         ) from None
 
 
-def save_generated_ppt_to_bad_photo_storage(ppt_bytes: io.BytesIO, filename: str):
+def save_generated_ppt_to_bad_photo_storage(ppt_bytes: io.BytesIO, filename: str, *, already_dated=False):
     ensure_bad_photo_dir()
     ppt_bytes.seek(0)
     try:
         save_dated(BAD_PHOTO_DIR, filename, ppt_bytes.getvalue(),
-                   BAD_PHOTO_LIMIT_BYTES - get_bad_photo_size(), deduplicate=False)
+                   BAD_PHOTO_LIMIT_BYTES - get_bad_photo_size(), deduplicate=False, already_dated=already_dated)
     except OverflowError:
         return False
     return True
@@ -1570,13 +1569,14 @@ def render_tbm_input_area():
         with st.spinner("PPT 생성 중..."):
             ppt = build_ppt(slide_inputs)
 
-        save_generated_ppt_to_bad_photo_storage(ppt, OUTPUT_PPT_NAME)
+        filename = tbm_name()
+        save_generated_ppt_to_bad_photo_storage(ppt, filename, already_dated=True)
 
         st.success("완료!")
         st.download_button(
             "PPT 다운로드",
             ppt,
-            file_name=dated_name(OUTPUT_PPT_NAME),
+            file_name=filename,
             mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             key="main_download_btn"
         )
