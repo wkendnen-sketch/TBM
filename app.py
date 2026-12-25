@@ -1,4 +1,5 @@
 import os
+import inspect
 import io
 import re
 import json
@@ -331,12 +332,11 @@ def bad_photo_files():
     return [name for name in os.listdir(BAD_PHOTO_DIR) if not name.startswith(".pending-")]
 
 
-def format_size(size_bytes: int) -> str:
-    if size_bytes < 1024:
-        return f"{size_bytes}B"
-    if size_bytes < 1024 * 1024:
-        return f"{size_bytes / 1024:.1f}KB"
-    return f"{size_bytes / 1024 / 1024:.1f}MB"
+def bad_photo_upload_options():
+    # 구버전은 .streamlit/config.toml의 서버 설정을 사용한다.
+    if "max_upload_size" in inspect.signature(st.file_uploader).parameters:
+        return {"max_upload_size": BAD_PHOTO_LIMIT_MB}
+    return {}
 
 
 def ensure_bad_photo_dir():
@@ -376,10 +376,7 @@ def save_bad_photo_file(uploaded_file) -> Tuple[str, bool]:
     try:
         return save_dated(BAD_PHOTO_DIR, uploaded_file.name, data, BAD_PHOTO_LIMIT_BYTES - current)
     except OverflowError:
-        raise ValueError(
-            f"부적합사진 용량 초과: 현재 {format_size(current)} / "
-            f"추가 {format_size(len(data))} / 최대 {BAD_PHOTO_LIMIT_MB}MB"
-        ) from None
+        raise ValueError("부적합사진 보관함에 공간이 부족합니다. 기존 파일을 정리해 주세요.") from None
 
 
 def save_generated_ppt_to_bad_photo_storage(ppt_bytes: io.BytesIO, filename: str, *, already_dated=False):
@@ -517,6 +514,7 @@ def render_bad_photo_storage():
         accept_multiple_files=True,
         type=None,  # 확장자 제한 없음: 사진, 영상, MP3, 압축파일, 문서 등 업로드 가능
         key="daily_bad_photo_upload_uploader",
+        **bad_photo_upload_options(),
     )
 
     if upload_files:
@@ -1696,7 +1694,8 @@ def render_daily_safety_meeting():
         "부적합사진",
         accept_multiple_files=True,
         type=["jpg", "png", "jpeg", "webp", "heic", "heif", "mpo"],
-        key="daily_bad_uploader"
+        key="daily_bad_uploader",
+        **bad_photo_upload_options(),
     )
     material_files = material_col.file_uploader(
         "자재입고",
