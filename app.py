@@ -209,6 +209,12 @@ def hide_streamlit_ui():
             min-height: 0 !important;
             gap: 0 !important;
         }
+        [data-testid="stFileUploaderDropzone"] > span:has(> button) {
+            display: flex !important;
+            flex: 1 1 100% !important;
+            width: 100% !important;
+            min-width: 0 !important;
+        }
         [data-testid="stFileUploaderDropzone"] button {
             font-size: 0 !important;
             padding: 0 4px !important;
