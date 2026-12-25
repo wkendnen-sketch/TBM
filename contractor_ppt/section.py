@@ -109,20 +109,13 @@ def render():
 
 
 def render_controls():
-    st.markdown("""
-        <style>
-        .st-key-contractor_merge_panel [data-testid="stFileUploaderDropzone"] button {font-size: 0}
-        .st-key-contractor_merge_panel [data-testid="stFileUploaderDropzone"] button::after {
-            content: "파일 선택"; font-size: 1rem;
-        }
-        </style>
-        """, unsafe_allow_html=True)
-    left, right = st.columns(2)
+    with st.container(key="hec_row_upload_merge"):
+        left, right, photo_col = st.columns(3)
     work = left.file_uploader("업체별 작업자료 PPT", type=["ppt", "pptx"],
                               accept_multiple_files=True, key="contractor_work")
     schedules = right.file_uploader("업체별 공정표", type=["pdf", "xls", "xlsx", "ppt", "pptx"],
                                     accept_multiple_files=True, key="contractor_schedules")
-    photos = st.file_uploader(
+    photos = photo_col.file_uploader(
         PHOTO, type=["jpg", "jpeg", "png", "webp", "heic", "heif", "mpo", "bmp", "tif", "tiff"],
         accept_multiple_files=True, key="contractor_photos",
     )
@@ -232,7 +225,8 @@ def render_controls():
                 st.write(f"{company_label(group[0]) or UNKNOWN} · {members[0].kind}")
                 keys = [f.key for f in members]
                 for i, f in enumerate(members):
-                    label, up, down = st.columns([6, 1, 1])
+                    with st.container(key="hec_row_move_" + f.key):
+                        label, up, down = st.columns(3)
                     label.write(f"{i + 1}. {f.name}")
                     if up.button("위로", key="contractor_up-" + f.key, disabled=i == 0):
                         move_item(orders, group, keys, i, -1)

@@ -104,6 +104,7 @@ class UnlistedCompanies(unittest.TestCase):
                           upload("우노건설.pptx", "우노건설"), upload("원영.pptx", "원영")]
             st.columns.return_value[0].file_uploader.return_value = files
             st.columns.return_value[1].file_uploader.return_value = []
+            st.columns.return_value[2].file_uploader.return_value = []
             st.selectbox.side_effect = lambda label, options, index, **kw: options[index]
             st.button.side_effect = lambda *a, **kw: not kw["disabled"]
             saved = []

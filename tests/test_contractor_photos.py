@@ -29,8 +29,8 @@ class ContractorPhotos(unittest.TestCase):
         deck.save(work)
         st = MagicMock()
         st.session_state = {}
-        left, right = MagicMock(), MagicMock()
-        st.columns.return_value = [left, right]
+        left, right, photo_col = MagicMock(), MagicMock(), MagicMock()
+        st.columns.return_value = [left, right, photo_col]
         right.file_uploader.return_value = []
         st.selectbox.side_effect = lambda label, options, index, **kw: options[index]
         st.button.side_effect = lambda *a, **kw: not kw["disabled"]
@@ -39,7 +39,7 @@ class ContractorPhotos(unittest.TestCase):
         with patch.object(section, "st", st):
             for mixed in (False, True):
                 left.file_uploader.return_value = [work] if mixed else []
-                st.file_uploader.return_value = photos + ([upload("손상.jpg")] if mixed else [])
+                photo_col.file_uploader.return_value = photos + ([upload("손상.jpg")] if mixed else [])
                 section.render_controls()
                 st.error.assert_not_called()
                 out = saved[-1]
@@ -62,7 +62,7 @@ class ContractorPhotos(unittest.TestCase):
                     self.assertEqual(pic.top, pics[0].top + i%6//2*(pic.height+Cm(0.2)))
             st.button.return_value = False
             st.button.side_effect = None
-            st.file_uploader.return_value = photos[::-1]
+            photo_col.file_uploader.return_value = photos[::-1]
             section.render_controls()
             self.assertEqual(len(saved), 2)
             st.session_state["contractor_merge_state"]["workspace"].cleanup()

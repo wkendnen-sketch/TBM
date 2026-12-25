@@ -179,10 +179,82 @@ def hide_streamlit_ui():
             gap: 0.35rem !important;
         }
 
-        .bad-photo-small-button button {
-            min-height: 34px !important;
-            padding: 0.25rem 0.4rem !important;
-            font-size: 12px !important;
+        /* 업로드와 짧은 작업 버튼에만 적용한다. 본문 입력 폼은 기본 레이아웃 유지. */
+        [class*="st-key-hec_row_"] [data-testid="stHorizontalBlock"] {
+            display: grid !important;
+            grid-template-columns: var(--hec-cols, none) !important;
+            grid-auto-flow: column;
+            grid-auto-columns: minmax(0, 1fr);
+            gap: clamp(6px, 1vw, 14px) !important;
+            align-items: center;
+        }
+        [class*="st-key-hec_row_"] [data-testid="stHorizontalBlock"] > div {
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            overflow-wrap: anywhere;
+        }
+        [class*="st-key-hec_row_upload"] [data-testid="stHorizontalBlock"] {
+            align-items: start;
+        }
+        [class*="st-key-hec_row_upload"] [data-testid="stFileUploader"] label {
+            display: flex;
+            align-items: end;
+            min-height: 1.6rem;
+            word-break: keep-all;
+        }
+        [data-testid="stFileUploaderDropzone"] {
+            padding: 4px !important;
+            min-width: 0 !important;
+            min-height: 0 !important;
+            gap: 0 !important;
+        }
+        [data-testid="stFileUploaderDropzone"] button {
+            font-size: 0 !important;
+            padding: 0 4px !important;
+            min-height: 44px;
+            min-width: 0 !important;
+            width: 100%;
+            max-width: 100%;
+            gap: 0 !important;
+        }
+        [data-testid="stFileUploaderDropzone"] button > * {display: none !important;}
+        [data-testid="stFileUploaderDropzone"] button::after {
+            content: "파일 선택";
+            white-space: nowrap;
+            font: 600 0.9rem/1.3 sans-serif;
+        }
+        [data-testid="stFileUploaderFileData"] {min-width: 0; overflow-wrap: anywhere;}
+        .st-key-hec_row_storage {--hec-cols: minmax(0,1fr) clamp(52px,10vw,112px) clamp(80px,12vw,128px);}
+        [class*="st-key-hec_row_preview_"] {--hec-cols: clamp(78px, 22vw, 150px) minmax(0,1fr);}
+        [class*="st-key-hec_row_"] [data-testid="stImage"] img {max-width: 100%; height: auto;}
+        .st-key-hec_row_notice {max-width: 24rem;}
+        .st-key-hec_row_paste {--hec-cols: minmax(0,1fr) minmax(132px,28%);}
+        [class*="st-key-hec_row_file_"] {--hec-cols: minmax(0,1fr) minmax(0,3fr) 48px;}
+        [class*="st-key-hec_row_history_"] {--hec-cols: minmax(0,1fr) 100px 64px;}
+        [class*="st-key-hec_row_move_"] {--hec-cols: minmax(0,1fr) 66px 72px;}
+        [class*="st-key-hec_row_"] :is([data-testid="stDownloadButton"],[data-testid="stButton"]) button {
+            padding: 4px 6px !important;
+            min-height: 44px !important;
+            width: 100%;
+        }
+        @media (max-width: 768px) {
+            [class*="st-key-hec_row_upload"] [data-testid="stFileUploader"] label {
+                min-height: 2.55rem;
+            }
+            [class*="st-key-hec_row_upload"] [data-testid="stFileUploader"] label p {
+                font-size: clamp(12px, 3.45vw, 14px) !important;
+                line-height: 1.3;
+                margin: 0 !important;
+                word-break: keep-all;
+            }
+            [data-testid="stFileUploaderDropzone"] {padding: 2px !important;}
+            [class*="st-key-hec_row_"] button p {font-size: 14px !important; margin: 0 !important;}
+            [class*="st-key-hec_row_history_"] {--hec-cols: minmax(0,1fr) 86px 54px;}
+        }
+
+        @media (max-width: 355px) {
+            .st-key-hec_row_upload_daily [data-testid="stFileUploader"] label {min-height: 3.1rem;}
         }
 
         /* 일일안전회의 생성 버튼이 모바일/카카오 인앱브라우저에서
@@ -215,7 +287,7 @@ def hide_streamlit_ui():
             }
 
             div[data-testid="stFileUploader"] {
-                margin-bottom: 0.8rem !important;
+                margin-bottom: 0.15rem !important;
             }
 
             .block-container {
@@ -233,7 +305,7 @@ def hide_streamlit_ui():
 def render_app_title():
     st.markdown(
         f"""
-        <div style="margin-top:-30px; margin-bottom:8px;">
+        <div style="margin:0;">
             <h2 style="
                 font-size:24px;
                 font-weight:700;
@@ -396,7 +468,8 @@ def render_bad_photo_storage():
             files.append((name, path))
 
     files.sort(key=lambda pair: os.path.getmtime(pair[1]), reverse=True)
-    col_title, col_zip, col_delete = st.columns([5.2, 0.9, 0.9])
+    with st.container(key="hec_row_storage"):
+        col_title, col_zip, col_delete = st.columns(3)
 
     with col_title:
         st.markdown(
@@ -409,14 +482,13 @@ def render_bad_photo_storage():
                 line-height:1.1;
                 min-height:34px;
             ">
-                <span style="font-size:48px; font-weight:800; color:#006400;">부적합사진</span>
+                <span style="font-size:clamp(22px, 5.7vw, 42px); font-weight:800; color:#006400;">부적합사진</span>
             </div>
             """,
             unsafe_allow_html=True
         )
 
     with col_zip:
-        st.markdown("<div class='bad-photo-small-button'>", unsafe_allow_html=True)
         if files:
             st.download_button(
                 "ZIP",
@@ -428,14 +500,11 @@ def render_bad_photo_storage():
             )
         else:
             st.button("ZIP", disabled=True, use_container_width=True, key="bad_photo_download_all_zip_disabled")
-        st.markdown("</div>", unsafe_allow_html=True)
 
     with col_delete:
-        st.markdown("<div class='bad-photo-small-button'>", unsafe_allow_html=True)
         if st.button("전체삭제", use_container_width=True, key="bad_photo_delete_all"):
             delete_all_bad_photo_files()
             st.rerun()
-        st.markdown("</div>", unsafe_allow_html=True)
 
     upload_files = st.file_uploader(
         "부적합사진 파일 업로드",
@@ -467,7 +536,8 @@ def render_bad_photo_storage():
     if files:
         with st.expander(f"파일 목록 보기 ({len(files)}개)", expanded=False):
             for idx, (name, path) in enumerate(files, start=1):
-                col1, col2, col3 = st.columns([1, 3, 0.5])
+                with st.container(key=f"hec_row_file_{idx}"):
+                    col1, col2, col3 = st.columns(3)
 
                 thumb = make_thumbnail_bytes(path)
 
@@ -1508,7 +1578,8 @@ def render_tbm_input_area():
     ko_inputs = []
     for idx, f in enumerate(files):
         with st.expander(f"슬라이드 #{idx + 1}", expanded=True):
-            c1, c2 = st.columns([1, 4])
+            with st.container(key=f"hec_row_preview_tbm_{idx}"):
+                c1, c2 = st.columns(2)
 
             with c1:
                 try:
@@ -1596,7 +1667,7 @@ def render_tbm_input_area():
 def render_daily_safety_meeting():
     st.markdown(
         """
-        <h2 style="color:#d00000; font-weight:800; font-size:48px; margin-top:0.35rem; margin-bottom:0.35rem;">
+        <h2 style="color:#d00000; font-weight:800; font-size:clamp(26px, 4vw, 40px); margin-top:0.35rem; margin-bottom:0.35rem;">
             일일안전회의
         </h2>
         """,
@@ -1613,11 +1684,25 @@ def render_daily_safety_meeting():
     # 버튼을 먼저 즉시 렌더링하고, 사용자가 버튼을 누른 뒤에만 GPT 분류 + PPT 생성을 실행한다.
     # ------------------------------------------------------------
 
-    bad_files = st.file_uploader(
+    with st.container(key="hec_row_upload_daily"):
+        bad_col, material_col, hold_col = st.columns(3)
+    bad_files = bad_col.file_uploader(
         "부적합사진",
         accept_multiple_files=True,
         type=["jpg", "png", "jpeg", "webp", "heic", "heif", "mpo"],
         key="daily_bad_uploader"
+    )
+    material_files = material_col.file_uploader(
+        "자재입고",
+        accept_multiple_files=True,
+        type=["jpg", "png", "jpeg", "webp", "heic", "heif", "mpo"],
+        key="daily_material_uploader"
+    )
+    hold_files = hold_col.file_uploader(
+        "홀드포인트 (25대 고위험작업)",
+        accept_multiple_files=True,
+        type=["jpg", "png", "jpeg", "webp", "heic", "heif", "mpo"],
+        key="daily_hold_uploader"
     )
 
     bad_text_values = []
@@ -1628,7 +1713,8 @@ def render_daily_safety_meeting():
         for idx, f in enumerate(bad_files):
             st.markdown(f"**부적합사진 #{idx + 1}**")
             with st.container():
-                c1, c2 = st.columns([1, 4])
+                with st.container(key=f"hec_row_preview_bad_{idx}"):
+                    c1, c2 = st.columns(2)
 
                 with c1:
                     # 업로드 단계에서는 임시 JPG 변환 없이 원본 미리보기만 표시.
@@ -1647,19 +1733,14 @@ def render_daily_safety_meeting():
 
             bad_text_values.append(text_value)
 
-    material_files = st.file_uploader(
-        "자재입고",
-        accept_multiple_files=True,
-        type=["jpg", "png", "jpeg", "webp", "heic", "heif", "mpo"],
-        key="daily_material_uploader"
-    )
 
     if material_files:
         st.markdown("#### 자재입고")
 
         # 여기서는 OCR을 하지 않는다. 파일명/간단 미리보기만 보여준다.
         for idx, f in enumerate(material_files):
-            c1, c2 = st.columns([1, 4])
+            with st.container(key=f"hec_row_preview_material_{idx}"):
+                c1, c2 = st.columns(2)
             with c1:
                 try:
                     st.image(f, width=110)
@@ -1668,16 +1749,11 @@ def render_daily_safety_meeting():
             with c2:
                 st.caption(f"{idx + 1}. {f.name}")
 
-    hold_files = st.file_uploader(
-        "홀드포인트 자료 (25대 고위험작업)",
-        accept_multiple_files=True,
-        type=["jpg", "png", "jpeg", "webp", "heic", "heif", "mpo"],
-        key="daily_hold_uploader"
-    )
     if hold_files:
         st.markdown("#### 홀드포인트")
         for idx, f in enumerate(hold_files):
-            c1, c2 = st.columns([1, 4])
+            with st.container(key=f"hec_row_preview_hold_{idx}"):
+                c1, c2 = st.columns(2)
             with c1:
                 try:
                     st.image(f, width=110)
@@ -1686,8 +1762,6 @@ def render_daily_safety_meeting():
             with c2:
                 st.caption(f"{idx + 1}. {f.name}")
 
-    # 업로더 바로 다음에 버튼을 즉시 렌더링한다.
-    st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
 
     daily_create_clicked = st.button(
         "일일안전회의 PPT 생성",
@@ -1892,7 +1966,8 @@ def render_shared_notice_board():
         label_visibility="collapsed",
     )
 
-    col_save, col_delete, col_space = st.columns([0.8, 0.8, 5.4])
+    with st.container(key="hec_row_notice"):
+        col_save, col_delete = st.columns(2)
 
     with col_save:
         if st.button("저장", use_container_width=True, key="shared_notice_save_btn"):
@@ -3195,7 +3270,8 @@ def render_heat_completed_file_list():
         sheet_names = [x for x in batch.get("sheet_names", []) if x]
         batch_id = str(batch.get("batch_id", "") or "")
 
-        col_info, col_download, col_delete = st.columns([4.8, 1.15, 0.85])
+        with st.container(key=f"hec_row_history_{idx}"):
+            col_info, col_download, col_delete = st.columns(3)
         with col_info:
             st.markdown(f"**{created_at} 완료**")
             reused_count = int(batch.get("reused_records_count", 0) or 0)
@@ -3364,7 +3440,7 @@ def render_heat_index_log():
     st.markdown("---")
     st.markdown(
         """
-        <h2 style="color:#e8590c; font-weight:800; font-size:48px; margin-top:0.35rem; margin-bottom:0.35rem;">
+        <h2 style="color:#e8590c; font-weight:800; font-size:clamp(26px, 4vw, 40px); margin-top:0.35rem; margin-bottom:0.35rem;">
             체감온도 측정 기록
         </h2>
         """,
@@ -3847,7 +3923,8 @@ def render_capture_image_storage():
             return
 
     # 구성요소 자체에는 별도 스크롤 높이가 생기지 않는다.
-    col_title, col_paste = st.columns([4, 1.35])
+    with st.container(key="hec_row_paste"):
+        col_title, col_paste = st.columns(2)
     with col_title:
         if not storage_pin:
             st.markdown("### 임시보관함")
@@ -3888,7 +3965,8 @@ def render_capture_image_storage():
     if not files:
         return
 
-    c_zip, c_refresh = st.columns([1, 1])
+    with st.container(key="hec_row_capture"):
+        c_zip, c_refresh = st.columns([1, 1])
     with c_zip:
         st.download_button(
             "전체 ZIP 다운로드",
@@ -3937,7 +4015,8 @@ def render_capture_image_storage():
                     st.error("삭제 실패")
 
     if page_count > 1:
-        c_prev, c_page, c_next = st.columns([1, 1, 1])
+        with st.container(key="hec_row_pages"):
+            c_prev, c_page, c_next = st.columns([1, 1, 1])
         with c_prev:
             if st.button("이전", disabled=(page == 0), key="capture_gallery_prev", use_container_width=True):
                 st.session_state["capture_gallery_page"] = page - 1
@@ -4129,15 +4208,17 @@ def render_theme_inspection():
     def clear_result():
         st.session_state.pop(result_key, None)
 
-    inspection = st.file_uploader(
+    with st.container(key="hec_row_upload_theme"):
+        inspection_col, action_col = st.columns(2)
+    inspection = inspection_col.file_uploader(
         "1. 점검사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
         key="theme_inspection_files", on_change=clear_result,
     )
-    action = st.file_uploader(
+    action = action_col.file_uploader(
         "2. 조치 후 사진", type=THEME_IMAGE_TYPES, accept_multiple_files=True,
         key="theme_action_files", on_change=clear_result,
     )
-    if st.button("테마점검 PPT 생성", key="theme_inspection_build", disabled=not (inspection or action)):
+    if st.button("테마점검 PPT 생성", key="theme_inspection_build", use_container_width=True, disabled=not (inspection or action)):
         clear_result()
         try:
             with st.spinner("테마점검 사진대지 생성 중..."):
@@ -4164,7 +4245,7 @@ def main():
     st.markdown("---")
     st.markdown(
         """
-        <h2 style="color:#0057d9; font-weight:800; font-size:48px; margin-top:0.35rem; margin-bottom:0.35rem;">
+        <h2 style="color:#0057d9; font-weight:800; font-size:clamp(26px, 4vw, 40px); margin-top:0.35rem; margin-bottom:0.35rem;">
             TBM 번역 PPT
         </h2>
         """,
